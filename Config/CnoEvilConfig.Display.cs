@@ -12,6 +12,7 @@ namespace CnoEvil.Config
         public static ConfigEntry<float> IdentMidQuality;
         public static ConfigEntry<float> IdentHighQuality;
         public static ConfigEntry<bool> EnableHUDEWCues;
+        public static ConfigEntry<float> HUDEWCueOffsetY_px;
         public static ConfigEntry<bool> DisableVanillaNotchAids;
         public static ConfigEntry<bool> EnableHUDDetectionStatus;
         public static ConfigEntry<float> DetectionStatusInterval_s;
@@ -181,6 +182,9 @@ namespace CnoEvil.Config
             EnableHUDEWCues = Bind(c, SectionHud, "EnableHUDEWCues", true,
                 "EW and missile cues on the flight HUD compass: [ NOTCH OK ], [ NO CLUTTER ], [ BEAMING ], [ LOCK ], [ ECM ON ], " +
                 "[ ECM NOTCH ], [ HOJ RISK ], [ BURN-THROUGH ], [ PITBULL ], [ MISSILE ].");
+            HUDEWCueOffsetY_px = Bind(c, SectionHud, "HUDEWCueOffsetY_px", 0.0f,
+                "Vertical offset (px) of the HUD EW cue above the top edge of the heading compass. Positive moves the cue up, " +
+                "negative moves it down. Applies in both 2D and 3D HUD modes.");
             DisableVanillaNotchAids = Bind(c, SectionHud, "DisableVanillaNotchAids", true,
                 "Hide the vanilla notch director box (with exact missile range) on the HUD and the notch line on the map.");
             EnableHUDDetectionStatus = Bind(c, SectionHud, "EnableHUDDetectionStatus", true,

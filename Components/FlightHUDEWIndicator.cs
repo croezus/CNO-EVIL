@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
+using NuclearOption.PhysicalHUD;
 using CnoEvil.Core;
 using CnoEvil.Config;
 
@@ -18,6 +19,14 @@ namespace CnoEvil.Components
         private RectTransform _indicatorRect;
         private TextMeshProUGUI _indicatorText;
         private TMP_FontAsset _hudFont;
+        private RawImage _compassImage;
+
+        private GameObject _physicalObject;
+        private TextMeshPro _physicalText;
+        private TextMeshPro _physicalFontSource;
+        private MeshRenderer _physicalCompassTape;
+        private float _appliedOffsetY = float.NaN;
+        private float _syncedPhysicalFontSize = -1.0f;
 
         private float _flashTimer = 0.0f;
         private bool _flashState = true;
@@ -49,25 +58,28 @@ namespace CnoEvil.Components
         private void OnDestroy()
         {
             if (_indicatorObject != null) Destroy(_indicatorObject);
+            if (_physicalObject != null) Destroy(_physicalObject);
         }
 
         private static readonly Func<FlightHud, RawImage> f_compass = FastReflection.CreateFieldGetter<FlightHud, RawImage>("compass");
         private static readonly Func<FlightHud, Transform> f_hudCenter = FastReflection.CreateFieldGetter<FlightHud, Transform>("HUDCenter");
+        private static readonly Func<PhysicalHUDCenter, MeshRenderer> f_compassTape = FastReflection.CreateFieldGetter<PhysicalHUDCenter, MeshRenderer>("compassTapeRenderer");
+        private static readonly Func<PhysicalHMDCenter, TextMeshPro> f_bearingReadout = FastReflection.CreateFieldGetter<PhysicalHMDCenter, TextMeshPro>("bearingReadout");
 
         private void CreateIndicatorUI()
         {
             if (_indicatorObject != null) return;
 
-            RawImage compassImage = f_compass != null ? f_compass(_flightHud) : null;
+            _compassImage = f_compass != null ? f_compass(_flightHud) : null;
             Transform hudCenter = f_hudCenter != null ? f_hudCenter(_flightHud) : null;
 
             // Find parent: ideally compass parent or canvas
             Transform parentTransform = null;
-            if (compassImage != null)
+            if (_compassImage != null)
             {
-                parentTransform = compassImage.transform.parent != null
-                    ? compassImage.transform.parent
-                    : compassImage.transform;
+                parentTransform = _compassImage.transform.parent != null
+                    ? _compassImage.transform.parent
+                    : _compassImage.transform;
             }
             else if (hudCenter != null)
             {
@@ -87,22 +99,6 @@ namespace CnoEvil.Components
             _indicatorRect.pivot = new Vector2(0.5f, 0.5f);
             _indicatorRect.sizeDelta = new Vector2(260f, 32f);
 
-            // Position right above the top heading compass tape so it never overlaps the 0-360 azimuth numbers
-            if (compassImage != null)
-            {
-                RectTransform compassRect = compassImage.rectTransform;
-                _indicatorRect.anchorMin = compassRect.anchorMin;
-                _indicatorRect.anchorMax = compassRect.anchorMax;
-                _indicatorRect.pivot = new Vector2(0.5f, 0.5f);
-                Vector2 compPos = compassRect.anchoredPosition;
-                // Place 28px above compass center (above the numbers tape)
-                _indicatorRect.anchoredPosition = new Vector2(compPos.x, compPos.y + 28f);
-            }
-            else
-            {
-                _indicatorRect.anchoredPosition = new Vector2(0f, -25f);
-            }
-
             // Find native HUD font
             _hudFont = HudFont.Get();
 
@@ -116,6 +112,118 @@ namespace CnoEvil.Components
             _indicatorText.color = ColorHudGreen;
             _indicatorText.raycastTarget = false;
             _indicatorText.text = "";
+
+            ApplyPosition2D(CnoEvilConfig.HUDEWCueOffsetY_px.Value);
+        }
+
+        private void ApplyPosition2D(float offsetY)
+        {
+            if (_indicatorRect == null) return;
+            if (_compassImage != null)
+            {
+                RectTransform compassRect = _compassImage.rectTransform;
+                _indicatorRect.anchorMin = compassRect.anchorMin;
+                _indicatorRect.anchorMax = compassRect.anchorMax;
+                _indicatorRect.pivot = new Vector2(0.5f, 0.5f);
+                Vector2 compPos = compassRect.anchoredPosition;
+                // Anchor above the top edge of the compass rect so the text never overlaps the heading tape
+                float topEdge = compPos.y + compassRect.rect.yMax;
+                float halfH = _indicatorRect.sizeDelta.y * 0.5f;
+                _indicatorRect.anchoredPosition = new Vector2(compPos.x, topEdge + halfH + 8f + offsetY);
+            }
+            else
+            {
+                _indicatorRect.anchoredPosition = new Vector2(0f, -25f + offsetY);
+            }
+        }
+
+        private bool EnsurePhysicalUI()
+        {
+            if (_physicalText != null && _physicalCompassTape != null) return true;
+
+            PhysicalHUDCenter hudCenter = PhysicalHUDCenter.i;
+            PhysicalHMDCenter hmdCenter = PhysicalHMDCenter.i;
+            if (hudCenter == null || hmdCenter == null) return false;
+
+            MeshRenderer tape = f_compassTape != null ? f_compassTape(hudCenter) : null;
+            TextMeshPro source = f_bearingReadout != null ? f_bearingReadout(hmdCenter) : null;
+            if (tape == null || source == null || tape.transform.parent == null) return false;
+
+            if (_physicalObject != null) Destroy(_physicalObject);
+            _physicalObject = Instantiate(source.gameObject, tape.transform.parent);
+            _physicalObject.name = "CnoEvil_PhysicalHudEWIndicator";
+            _physicalText = _physicalObject.GetComponent<TextMeshPro>();
+            if (_physicalText == null)
+            {
+                Destroy(_physicalObject);
+                _physicalObject = null;
+                return false;
+            }
+
+            _physicalFontSource = source;
+            _physicalCompassTape = tape;
+            _physicalText.alignment = TextAlignmentOptions.Center;
+            _physicalText.textWrappingMode = TextWrappingModes.NoWrap;
+            _physicalText.text = string.Empty;
+            _physicalText.enabled = false;
+            _syncedPhysicalFontSize = source.fontSize;
+            ApplyPosition3D(CnoEvilConfig.HUDEWCueOffsetY_px.Value);
+            return true;
+        }
+
+        private void ApplyPosition3D(float offsetY_px)
+        {
+            if (_physicalText == null || _physicalCompassTape == null) return;
+            MeshFilter mf = _physicalCompassTape.GetComponent<MeshFilter>();
+            float tapeHalfH = (mf != null && mf.sharedMesh != null)
+                ? mf.sharedMesh.bounds.max.y * _physicalCompassTape.transform.localScale.y
+                : 0.02f;
+            Vector3 tapePos = _physicalCompassTape.transform.localPosition;
+            float textH = Mathf.Max(0.01f, _physicalText.fontSize * 0.10f * _physicalText.transform.localScale.y);
+            float offset3D = offsetY_px * (textH / 18.0f);
+            _physicalText.transform.localPosition = new Vector3(tapePos.x, tapePos.y + tapeHalfH + textH * 1.1f + offset3D, tapePos.z);
+            _physicalText.transform.localRotation = Quaternion.identity;
+        }
+
+        private void SyncActiveDisplay()
+        {
+            float offsetY = CnoEvilConfig.HUDEWCueOffsetY_px.Value;
+            bool offsetChanged = offsetY != _appliedOffsetY;
+            if (offsetChanged)
+            {
+                _appliedOffsetY = offsetY;
+                ApplyPosition2D(offsetY);
+            }
+
+            bool usePhysical = HUDModeManager.i != null && HUDModeManager.i.IsPhysical3D && EnsurePhysicalUI();
+            if (usePhysical)
+            {
+                if (_physicalFontSource != null && _physicalFontSource.fontSize != _syncedPhysicalFontSize)
+                {
+                    _syncedPhysicalFontSize = _physicalFontSource.fontSize;
+                    _physicalText.fontSize = _syncedPhysicalFontSize;
+                    ApplyPosition3D(offsetY);
+                }
+                else if (offsetChanged)
+                {
+                    ApplyPosition3D(offsetY);
+                }
+
+                if (_indicatorText != null && _indicatorText.enabled) _indicatorText.enabled = false;
+                string txt = _indicatorText != null ? _indicatorText.text : string.Empty;
+                bool show = !string.IsNullOrEmpty(txt);
+                if (_physicalText.enabled != show) _physicalText.enabled = show;
+                if (show)
+                {
+                    if (_physicalText.text != txt) _physicalText.text = txt;
+                    _physicalText.color = _indicatorText.color;
+                }
+            }
+            else
+            {
+                if (_physicalText != null && _physicalText.enabled) _physicalText.enabled = false;
+                if (_indicatorText != null && !_indicatorText.enabled) _indicatorText.enabled = true;
+            }
         }
 
         /// <summary>
@@ -199,11 +307,19 @@ namespace CnoEvil.Components
                 {
                     _indicatorText.text = "";
                 }
+                if (_physicalText != null && _physicalText.enabled)
+                {
+                    _physicalText.enabled = false;
+                }
                 return;
             }
 
             if (!_isInitialized || _aircraft == null || _aircraft.disabled || _indicatorText == null)
             {
+                if (_physicalText != null && _physicalText.enabled)
+                {
+                    _physicalText.enabled = false;
+                }
                 return;
             }
 
@@ -216,7 +332,11 @@ namespace CnoEvil.Components
 
             // The cue is evaluated at EvaluateIntervalSeconds (the flash period is 0.32 s)
             float now = Time.unscaledTime;
-            if (now < _nextEvaluateTime) return;
+            if (now < _nextEvaluateTime)
+            {
+                SyncActiveDisplay();
+                return;
+            }
             _nextEvaluateTime = now + EvaluateIntervalSeconds;
 
             if (_rwr == null)
@@ -385,6 +505,8 @@ namespace CnoEvil.Components
                     _indicatorText.text = "";
                 }
             }
+
+            SyncActiveDisplay();
         }
     }
 }
