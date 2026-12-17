@@ -67,10 +67,8 @@ namespace CnoEvil.Config
             [Description("RADAR")] RADAR,
             [Description("TSD")] TSD,
             [Description("RWR")] RWR,
-            [Description("SMS")] SMS,
             [Description("EOTS")] EOTS,
-            [Description("NAV")] NAV,
-            [Description("HSI")] HSI
+            [Description("NAV")] NAV
         }
 
         public enum TacScreenThreatDisplayMode
@@ -110,6 +108,7 @@ namespace CnoEvil.Config
         public static ConfigEntry<KeyCode> PortalMFDRangeModifierKey;
         public static ConfigEntry<bool> PortalMFDAutoEots;
         public static ConfigEntry<float> PortalMFDTsdRange_km;
+        public static ConfigEntry<bool> PortalMFDTsdTerrain;
         public static ConfigEntry<float> PortalMFDNavRange_km;
         public static ConfigEntry<float> PortalMFDRenderScale;
         public static ConfigEntry<float> PortalUncertaintyRingScale;
@@ -325,7 +324,7 @@ namespace CnoEvil.Config
                 "High or radar / visual contact: vanilla values, full unit name with the Q grade and pilot name. Untracked units stay vanilla. " +
                 "The map target marker, the map tooltip and the TGT page rows use the same tiers; below High the tooltip shows no range circles and the TGT row no grid.");
             PortalMFDLeftPageKey = Bind(c, SectionTacScreen, "PortalMFDLeftPageKey", KeyCode.Semicolon,
-                "PortalMFD: hotkey that shows the next page on the left half (TSD, RADAR, RWR, EOTS, SMS, NAV, HSI; the pages on the other halves are skipped). " +
+                "PortalMFD: hotkey that shows the next page on the left half (TSD, RADAR, RWR, EOTS, NAV; the pages on the other halves are skipped). " +
                 "With PortalMFDRangeModifierKey held: the next range of the page (TSD, NAV, RADAR), the shortest after the longest. Ignored while typing in a text field.");
             PortalMFDRightPageKey = Bind(c, SectionTacScreen, "PortalMFDRightPageKey", KeyCode.Quote,
                 "PortalMFD: the same as PortalMFDLeftPageKey for the right half.");
@@ -338,12 +337,12 @@ namespace CnoEvil.Config
                 "PortalMFD: the same as PortalMFDLeftPageKey for the centre screen. Only cockpits with a centre portal screen.");
             PortalMFDCenterPage = Bind(c, SectionTacScreen, "PortalMFDCenterPage", PortalMFDPage.RADAR,
                 "PortalMFD: page on the centre screen at spawn (only cockpits with a centre portal screen). A change in flight shows the page at once. " +
-                "When the left or right half shows it, the centre screen shows the first free page of TSD, RADAR, RWR, EOTS, SMS, NAV, HSI.");
+                "When the left or right half shows it, the centre screen shows the first free page of TSD, RADAR, RWR, EOTS, NAV.");
             PortalMFDLowerPageKey = Bind(c, SectionTacScreen, "PortalMFDLowerPageKey", KeyCode.Period,
                 "PortalMFD: the same as PortalMFDLeftPageKey for the lower centre screen. Only cockpits with a lower centre portal screen.");
-            PortalMFDLowerPage = Bind(c, SectionTacScreen, "PortalMFDLowerPage", PortalMFDPage.SMS,
+            PortalMFDLowerPage = Bind(c, SectionTacScreen, "PortalMFDLowerPage", PortalMFDPage.NAV,
                 "PortalMFD: page on the lower centre screen at spawn (only cockpits with a lower centre portal screen). A change in flight shows " +
-                "the page at once. When an other screen shows it, the lower centre screen shows the first free page of TSD, RADAR, RWR, EOTS, SMS, NAV, HSI.");
+                "the page at once. When an other screen shows it, the lower centre screen shows the first free page of TSD, RADAR, RWR, EOTS, NAV.");
             PortalMFDRangeModifierKey = Bind(c, SectionTacScreen, "PortalMFDRangeModifierKey", KeyCode.LeftShift,
                 "PortalMFD: hold this key and push a page key to change the range of that page instead of the page. " +
                 "None = the page keys change only the page.");
@@ -353,6 +352,8 @@ namespace CnoEvil.Config
                 "the screen shows its previous page again (the next free page if an other screen shows it now).");
             PortalMFDTsdRange_km = Bind(c, SectionTacScreen, "PortalMFDTsdRange_km", 40.0f,
                 "PortalMFD: range (km, 5-80) of the TSD page, from the aircraft to the outer ring. PortalMFDRangeModifierKey + the page key steps through 5, 10, 20, 40, 80.");
+            PortalMFDTsdTerrain = Bind(c, SectionTacScreen, "PortalMFDTsdTerrain", true,
+                "PortalMFD: show a faint emerald terrain relief map inside the TSD scope.");
             PortalMFDNavRange_km = Bind(c, SectionTacScreen, "PortalMFDNavRange_km", 80.0f,
                 "PortalMFD: range (km, 5-80) of the NAV page, from the aircraft to the outer ring. PortalMFDRangeModifierKey + the page key steps through 5, 10, 20, 40, 80.");
             PortalMFDRenderScale = c.Bind(SectionTacScreen, "PortalMFDRenderScale", 2f, new ConfigDescription(

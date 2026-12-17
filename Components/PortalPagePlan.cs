@@ -20,8 +20,13 @@ namespace CnoEvil.Components
         private const float MinRangeKm = 5f;
         private const float MaxRangeKm = 80f;
 
-        protected static readonly Color HostileColor = new Color(1f, 0.22f, 0.1f, 1f);
+        protected static readonly Color HostileColor = new Color(1f, 0.28f, 0.16f, 1f);
         private const string FixLabelText = "FIX";
+        private const float LabelWidth = 42f;
+        private const float LabelHeight = 10f;
+        private const float LabelOffsetX = 9f;
+        private const float LabelOffsetY = 5f;
+        private const float LabelPad = 2f;
 
         // Reference TSD: an uncertain track flashes (0.3 s on / off) for 5 s, a weak track glides to its new
         // position (Lerp 7 / s) until it is within sqrt(50) m
@@ -41,6 +46,9 @@ namespace CnoEvil.Components
 
         protected float RangeKm;
         protected RectTransform View;
+        private RectTransform _terrainRot;
+        private Image _terrainImage;
+        private MapSettings _terrainSettings;
         private RectTransform _rose;
         private readonly List<TextMeshProUGUI> _roseLabels = new List<TextMeshProUGUI>();
         private readonly TextMeshProUGUI[] _ringLabels = new TextMeshProUGUI[4];
@@ -49,11 +57,14 @@ namespace CnoEvil.Components
         private readonly Dictionary<Unit, TrackState> _states = new Dictionary<Unit, TrackState>();
         private readonly List<Unit> _stale = new List<Unit>();
         private readonly HashSet<Unit> _emitters = new HashSet<Unit>();
+        private readonly List<Rect> _placedLabels = new List<Rect>();
         private int _tickCount;
         private float _lastTick;
         protected TextMeshProUGUI ScaleText;
 
         protected abstract float DefaultRangeKm();
+        /// <summary>Alpha of the circular emerald terrain relief underlay (0 = hidden).</summary>
+        protected virtual float TerrainAlpha() { return 0f; }
         protected virtual void BuildUnderlay() { }
         /// <summary>Above the rings, below the contact symbols.</summary>
         protected virtual void BuildUnderSymbols() { }
@@ -68,55 +79,115 @@ namespace CnoEvil.Components
 
         protected override void Build()
         {
-            Background(Color.black);
+            Background(PortalMFDGraphics.Background);
             ScopeRadius = ScopeRadiusFor(PortalMFDGraphics.ScopeInset);
             RangeKm = Mathf.Clamp(DefaultRangeKm(), MinRangeKm, MaxRangeKm);
+
+            // Circular clipped terrain relief layer (used by NAV and optionally faint on TSD)
+            RectTransform scopeClip = PortalMFDGraphics.At("ScopeClip", Root, Mid, ViewCenter, new Vector2(ScopeRadius * 2f, ScopeRadius * 2f));
+            Image clipImg = PortalMFDGraphics.AddImage(scopeClip, Color.white, PortalShape.DiscFilled);
+            clipImg.raycastTarget = false;
+            scopeClip.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+            _terrainRot = PortalMFDGraphics.At("TerrainRot", scopeClip, Mid, Vector2.zero, new Vector2(1f, 1f));
+            _terrainImage = PortalMFDGraphics.AddImage(PortalMFDGraphics.At("Terrain", _terrainRot, Mid, Vector2.zero, new Vector2(1f, 1f)),
+                new Color(1f, 1f, 1f, 0f), null);
+            _terrainImage.gameObject.SetActive(false);
+
             BuildUnderlay();
 
             View = PortalMFDGraphics.At("View", Root, Mid, ViewCenter, new Vector2(1f, 1f));
 
-            // Radial lines: brighter at 0 / 90 deg, faint at 45 deg (reference radialLines)
+            // Radial lines: brighter at 0 / 90 deg, faint at 45 deg
             for (int i = 0; i < 4; i++)
             {
                 float a = i * 45f * Mathf.Deg2Rad;
-                Vector2 d = new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * ScopeRadius * 1.3f;
-                Color c = (i % 2 == 0) ? new Color(0.17f, 0.17f, 0.17f, 1f) : new Color(0.08f, 0.08f, 0.08f, 1f);
+                Vector2 d = new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * ScopeRadius;
+                Color c = (i % 2 == 0) ? PortalMFDGraphics.GridGreen : new Color(PortalMFDGraphics.GridGreen.r, PortalMFDGraphics.GridGreen.g, PortalMFDGraphics.GridGreen.b, 0.42f);
                 PortalMFDGraphics.Line("Radial", View, -d, d, 0.75f, c);
             }
 
             for (int i = 1; i <= 4; i++)
             {
                 float r = ScopeRadius * i / 4f;
-                PortalMFDGraphics.Shape("RangeRing", View, Mid, Vector2.zero, r * 2f, PortalShape.RingFine, PortalMFDGraphics.RingGrey);
+                Color ringCol = i == 4 ? PortalMFDGraphics.PanelBorder : PortalMFDGraphics.GridGreen;
+                PortalMFDGraphics.Shape("RangeRing", View, Mid, Vector2.zero, r * 2f, PortalShape.RingFine, ringCol);
                 Vector2 p = new Vector2(Mathf.Sin(35f * Mathf.Deg2Rad), Mathf.Cos(35f * Mathf.Deg2Rad)) * r;
                 _ringLabels[i - 1] = Label(View, p + new Vector2(8f, 0f), new Vector2(30f, 10f), string.Empty, 7.5f,
-                    new Color(0.41f, 0.41f, 0.41f, 1f), TextAlignmentOptions.Left);
+                    PortalMFDGraphics.LabelGrey, TextAlignmentOptions.Left);
             }
 
-            // North-referenced labels on the first ring (reference dirText 0 / 9 / 18 / 27)
+            // Rotating compass rose: 30-deg rim ticks and N / E / S / W cardinals
             _rose = PortalMFDGraphics.At("Rose", View, Mid, Vector2.zero, new Vector2(1f, 1f));
-            string[] dirs = { "0", "9", "18", "27" };
-            float lr = ScopeRadius * 0.25f + 9f;
+            for (int i = 0; i < 12; i++)
+            {
+                float a = i * 30f * Mathf.Deg2Rad;
+                Vector2 dir = new Vector2(Mathf.Sin(a), Mathf.Cos(a));
+                bool card = i % 3 == 0;
+                float len = card ? 7f : 4f;
+                PortalMFDGraphics.Line("Tick", _rose, dir * ScopeRadius, dir * (ScopeRadius - len), card ? 1.2f : 0.8f,
+                    card ? PortalMFDGraphics.MidGreen : PortalMFDGraphics.FaintGreen);
+            }
+            string[] dirs = { "N", "E", "S", "W" };
+            float lr = ScopeRadius - 13f;
             for (int i = 0; i < 4; i++)
             {
                 float a = i * 90f * Mathf.Deg2Rad;
-                TextMeshProUGUI t = Label(_rose, new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * lr, new Vector2(20f, 10f), dirs[i], 9f,
-                    PortalMFDGraphics.LabelGrey, TextAlignmentOptions.Center);
+                TextMeshProUGUI t = Label(_rose, new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * lr, new Vector2(16f, 11f), dirs[i], 8.5f,
+                    i == 0 ? PortalMFDGraphics.PhosphorGreen : PortalMFDGraphics.DimText, TextAlignmentOptions.Center);
                 _roseLabels.Add(t);
             }
 
             BuildUnderSymbols();
             _symbols = new PortalSymbolPool(View, Font);
-            PortalMFDGraphics.Shape("Ownship", View, Mid, Vector2.zero, 13.8f, PortalShape.PlayerArrow, Color.white);
+            PortalMFDGraphics.Shape("Ownship", View, Mid, Vector2.zero, 13.8f, PortalShape.PlayerArrow, PortalMFDGraphics.TextWhite);
 
-            // Range: scale text and + / - (reference ScaleButtons, top right)
-            ScaleText = Label(Root, new Vector2(W * 0.5f - 30f, H * 0.5f - 46f), new Vector2(50f, 12f), string.Empty, 10.5f,
-                Color.white, TextAlignmentOptions.Right);
-            Button(new Vector2(W * 0.5f - 14f, H * 0.5f - 14f), new Vector2(20f, 18f), "+");
-            Button(new Vector2(W * 0.5f - 38f, H * 0.5f - 14f), new Vector2(20f, 18f), "-");
+            // Range chip and + / - indicators (top right)
+            PortalChip rngChip = PortalMFDGraphics.Chip("RangeChip", Root, Mid, new Vector2(W * 0.5f - 28f, H * 0.5f - 36f), new Vector2(48f, 14f),
+                string.Empty, 9f, PortalMFDGraphics.PanelBg, PortalMFDGraphics.PanelBorder, PortalMFDGraphics.PhosphorGreen, Font);
+            ScaleText = rngChip.Label;
+            Button(new Vector2(W * 0.5f - 14f, H * 0.5f - 14f), new Vector2(20f, 16f), "+");
+            Button(new Vector2(W * 0.5f - 38f, H * 0.5f - 14f), new Vector2(20f, 16f), "-");
 
             BuildOverlay();
             UpdateRangeTexts();
+        }
+
+        public override void OnShow()
+        {
+            RefreshTerrainSprite();
+        }
+
+        protected void RefreshTerrainSprite()
+        {
+            float alpha = TerrainAlpha();
+            if (alpha <= 0.001f)
+            {
+                Show(_terrainImage, false);
+                return;
+            }
+            LevelInfo level = NetworkSceneSingleton<LevelInfo>.i;
+            _terrainSettings = level != null ? level.LoadedMapSettings : null;
+            bool has = _terrainSettings != null && _terrainSettings.MapImage != null;
+            if (has)
+            {
+                Sprite processed = PortalTerrainProcessor.GetOrCreate(_terrainSettings.MapImage);
+                if (processed != null && _terrainImage.sprite != processed) _terrainImage.sprite = processed;
+                _terrainImage.color = new Color(1f, 1f, 1f, alpha);
+            }
+            Show(_terrainImage, has);
+        }
+
+        public override void FrameTick()
+        {
+            Aircraft own = Aircraft;
+            if (own == null) return;
+            float heading = HeadingDeg(own.transform);
+            if (_terrainRot != null) _terrainRot.localEulerAngles = new Vector3(0f, 0f, heading);
+            if (_rose != null)
+            {
+                _rose.localEulerAngles = new Vector3(0f, 0f, heading);
+                for (int i = 0; i < _roseLabels.Count; i++) _roseLabels[i].rectTransform.localEulerAngles = new Vector3(0f, 0f, -heading);
+            }
         }
 
         public override void CycleRange()
@@ -160,6 +231,16 @@ namespace CnoEvil.Components
             _rose.localEulerAngles = new Vector3(0f, 0f, heading);
             for (int i = 0; i < _roseLabels.Count; i++) _roseLabels[i].rectTransform.localEulerAngles = new Vector3(0f, 0f, -heading);
 
+            // Update circular emerald terrain underlay position and visibility
+            RefreshTerrainSprite();
+            if (_terrainSettings != null && _terrainImage.gameObject.activeSelf)
+            {
+                _terrainRot.localEulerAngles = new Vector3(0f, 0f, heading);
+                Vector3 g = own.GlobalPosition().AsVector3();
+                _terrainImage.rectTransform.sizeDelta = _terrainSettings.MapSize * scale;
+                _terrainImage.rectTransform.anchoredPosition = new Vector2(-g.x, -g.z) * scale;
+            }
+
             TickPlan(heading, scale);
 
             Unit primary = PrimaryTarget();
@@ -175,6 +256,8 @@ namespace CnoEvil.Components
             int n = 0;
             int hostiles = 0;
             int friendlies = 0;
+            _placedLabels.Clear();
+            bool showLabels = ContactLabels();
             for (int i = 0; i < Contacts.Count; i++)
             {
                 PortalContact c = Contacts[i];
@@ -230,15 +313,71 @@ namespace CnoEvil.Components
                     s.Unit = c.Unit;
                     s.Tier = c.Tier;
                     s.FixLabel = fixLabel;
-                    if (!c.Hostile || !ContactLabels()) s.Label.text = string.Empty;
+                    if (!c.Hostile || !showLabels) s.Label.text = string.Empty;
                     else s.Label.text = fixLabel ? FixLabelText : TargetIdentification.GetLabel(c.Unit, c.Tier);
                 }
-                s.Label.color = col;
+                if (c.Hostile && showLabels && !string.IsNullOrEmpty(s.Label.text))
+                {
+                    PlaceContactLabel(s.Label, p, c.Unit == primary);
+                    s.Label.color = col;
+                }
+                else Show(s.Label, false);
             }
             _symbols.HideFrom(n);
             DropStale();
 
             TickAfterContacts(heading, scale);
+        }
+
+        private void PlaceContactLabel(TextMeshProUGUI lab, Vector2 anchor, bool forceShow)
+        {
+            float halfW = W * 0.5f - 4f;
+            float halfH = H * 0.5f - 4f;
+            int bestSx = 0, bestSy = 0;
+            bool picked = false;
+            bool hasInBounds = false;
+            int fbSx = 0, fbSy = 0;
+            for (int sy = 0; sy < 2 && !picked; sy++)
+            {
+                float yCenter = sy == 0 ? anchor.y - LabelOffsetY : anchor.y + LabelOffsetY;
+                float yMin = yCenter - LabelHeight * 0.5f;
+                for (int sx = 0; sx < 2 && !picked; sx++)
+                {
+                    float xMin = sx == 0 ? anchor.x + LabelOffsetX : anchor.x - LabelOffsetX - LabelWidth;
+                    if (xMin < -halfW || xMin + LabelWidth > halfW || yMin < -halfH || yMin + LabelHeight > halfH) continue;
+                    if (!hasInBounds) { hasInBounds = true; fbSx = sx; fbSy = sy; }
+                    Rect cand = new Rect(xMin, yMin, LabelWidth, LabelHeight);
+                    if (!OverlapsLabel(cand))
+                    {
+                        picked = true;
+                        bestSx = sx;
+                        bestSy = sy;
+                        _placedLabels.Add(cand);
+                    }
+                }
+            }
+            if (!picked && !forceShow)
+            {
+                Show(lab, false);
+                return;
+            }
+            if (!picked) { bestSx = fbSx; bestSy = fbSy; }
+            Show(lab, true);
+            bool left = bestSx == 1;
+            bool up = bestSy == 1;
+            lab.rectTransform.anchoredPosition = new Vector2(left ? -(LabelOffsetX + LabelWidth * 0.5f) : (LabelOffsetX + LabelWidth * 0.5f), up ? LabelOffsetY : -LabelOffsetY);
+            lab.alignment = left ? TextAlignmentOptions.Right : TextAlignmentOptions.Left;
+        }
+
+        private bool OverlapsLabel(Rect r)
+        {
+            float x0 = r.xMin - LabelPad, y0 = r.yMin - LabelPad, x1 = r.xMax + LabelPad, y1 = r.yMax + LabelPad;
+            for (int i = 0; i < _placedLabels.Count; i++)
+            {
+                Rect o = _placedLabels[i];
+                if (x0 < o.xMax && o.xMin < x1 && y0 < o.yMax && o.yMin < y1) return true;
+            }
+            return false;
         }
 
         /// <summary>World offset from the ownship to view units (heading-up).</summary>
@@ -331,6 +470,11 @@ namespace CnoEvil.Components
             if (_effects != null) _effects.Tick(Aircraft, Contacts, headingDeg, metersToUnits, ScopeRadius);
         }
 
+        protected override float TerrainAlpha()
+        {
+            return CnoEvilConfig.PortalMFDTsdTerrain.Value ? 0.24f : 0f;
+        }
+
         protected override float DefaultRangeKm()
         {
             return CnoEvilConfig.PortalMFDTsdRange_km.Value;
@@ -346,22 +490,24 @@ namespace CnoEvil.Components
                 _ring = TacScreenEmScanRing.Create(View, Aircraft, rwr);
             }
 
-            Vector2 cpos = new Vector2(W * 0.5f - 24f, H * 0.5f - 72f);
-            PortalMFDGraphics.Shape("CompassRing", Root, Mid, cpos, 26f, PortalShape.Ring, new Color(0.62f, 0.62f, 0.62f, 1f));
+            Vector2 cpos = new Vector2(W * 0.5f - 24f, H * 0.5f - 64f);
+            PortalMFDGraphics.Shape("CompassRing", Root, Mid, cpos, 24f, PortalShape.Ring, PortalMFDGraphics.PanelBorder);
             _compass = PortalMFDGraphics.At("Compass", Root, Mid, cpos, new Vector2(1f, 1f));
-            PortalMFDGraphics.Shape("North", _compass, Mid, new Vector2(0f, 7f), 9f, PortalShape.TriangleFilled, new Color(0.64f, 0f, 0f, 1f));
-            PortalMFDGraphics.Shape("South", _compass, Mid, new Vector2(0f, -7f), 7f, PortalShape.TriangleOutline, new Color(0.62f, 0.62f, 0.62f, 1f))
+            PortalMFDGraphics.Shape("North", _compass, Mid, new Vector2(0f, 6.5f), 8.5f, PortalShape.TriangleFilled, PortalMFDGraphics.Missile);
+            PortalMFDGraphics.Shape("South", _compass, Mid, new Vector2(0f, -6.5f), 6.5f, PortalShape.TriangleOutline, PortalMFDGraphics.DimText)
                 .rectTransform.localEulerAngles = new Vector3(0f, 0f, 180f);
 
-            // Target info box, bottom right (reference TgtInfoBox 91.7 x 41.7)
-            Image box = PortalMFDGraphics.Box("TgtInfo", Root, Mid, new Vector2(W * 0.5f - 52f, -H * 0.5f + 28f), new Vector2(98f, 46f), new Color(0f, 0f, 0f, 0.49f));
-            PortalMFDGraphics.AddImage(PortalMFDGraphics.Stretch("Border", box.transform, 0f), new Color(1f, 1f, 1f, 0.25f), PortalShape.Frame);
-            _tgtInfo = Label(box.transform, Vector2.zero, new Vector2(92f, 42f), string.Empty, 8f, Color.white, TextAlignmentOptions.Left);
+            // Target info card, bottom right
+            Image box = PortalMFDGraphics.Card("TgtInfo", Root, Mid, new Vector2(W * 0.5f - 52f, -H * 0.5f + 26f), new Vector2(98f, 44f),
+                PortalMFDGraphics.PanelBg, PortalMFDGraphics.PanelBorder);
+            PortalMFDGraphics.Box("Accent", box.transform, Mid, new Vector2(-47.5f, 0f), new Vector2(2f, 40f), PortalMFDGraphics.MidGreen);
+            _tgtInfo = Label(box.transform, new Vector2(2f, 0f), new Vector2(88f, 40f), string.Empty, 8f, PortalMFDGraphics.DimText, TextAlignmentOptions.Left);
             _tgtBox = box.gameObject;
         }
 
         public override void FrameTick()
         {
+            base.FrameTick();
             if (_ring == null) return;
             CnoEvilConfig.TacScreenThreatDisplayMode mode = CnoEvilConfig.TacScreenThreatDisplay.Value;
             bool show = mode == CnoEvilConfig.TacScreenThreatDisplayMode.EmScanRing || mode == CnoEvilConfig.TacScreenThreatDisplayMode.Both;
@@ -417,49 +563,22 @@ namespace CnoEvil.Components
     }
 
     /// <summary>
-    /// NAV: the map image of the level below the plan view, heading-up, with the airbases.
+    /// NAV: the emerald relief map of the level below the plan view, heading-up, with the airbases.
     /// </summary>
     public class PortalPageNav : PortalPagePlan
     {
-        private RectTransform _mapLayer;
-        private Image _mapImage;
-        private MapSettings _mapSettings;
         private readonly List<Image> _bases = new List<Image>();
+
+        protected override float TerrainAlpha() { return 0.78f; }
 
         protected override float DefaultRangeKm()
         {
             return CnoEvilConfig.PortalMFDNavRange_km.Value;
         }
 
-        protected override void BuildUnderlay()
-        {
-            _mapLayer = PortalMFDGraphics.At("MapLayer", Root, Mid, ViewCenter, new Vector2(1f, 1f));
-            _mapImage = PortalMFDGraphics.AddImage(PortalMFDGraphics.At("Map", _mapLayer, Mid, Vector2.zero, new Vector2(1f, 1f)),
-                new Color(0.55f, 0.55f, 0.55f, 1f), null);
-            _mapImage.gameObject.SetActive(false);
-        }
-
-        public override void OnShow()
-        {
-            LevelInfo level = NetworkSceneSingleton<LevelInfo>.i;
-            _mapSettings = level != null ? level.LoadedMapSettings : null;
-            bool has = _mapSettings != null && _mapSettings.MapImage != null;
-            if (has && _mapImage.sprite != _mapSettings.MapImage) _mapImage.sprite = _mapSettings.MapImage;
-            Show(_mapImage, has);
-        }
-
         protected override void TickPlan(float headingDeg, float metersToUnits)
         {
             Aircraft own = Aircraft;
-            _mapLayer.localEulerAngles = new Vector3(0f, 0f, headingDeg);
-            if (_mapSettings != null && _mapImage.gameObject.activeSelf)
-            {
-                // Global (0, 0) is the map center; global x is east, z is north (DynamicMap)
-                Vector3 g = own.GlobalPosition().AsVector3();
-                _mapImage.rectTransform.sizeDelta = _mapSettings.MapSize * metersToUnits;
-                _mapImage.rectTransform.anchoredPosition = new Vector2(-g.x, -g.z) * metersToUnits;
-            }
-
             int n = 0;
             Dictionary<string, Airbase> lookup = FactionRegistry.airbaseLookup;
             if (lookup != null)

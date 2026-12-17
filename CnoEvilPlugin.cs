@@ -199,6 +199,7 @@ namespace CnoEvil
             CnoEvil.Core.DynamicPlacement.ClearAll();
             CnoEvil.Patches.MiG29InstrumentDriver_Sample_Patch.ClearAll();
             CnoEvil.Components.TacScreenPortalMFD.ClearAll();
+            CnoEvil.Core.PortalTerrainProcessor.ClearAll();
             CnoEvil.Patches.M2KMfd_CameraOnRight_Patch.ClearAll();
             CnoEvil.Core.CountermeasureLoadout.ClearAll();
             CnoEvil.Core.RadarEmcon.ClearAll();

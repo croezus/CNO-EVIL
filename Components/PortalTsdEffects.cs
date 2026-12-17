@@ -26,9 +26,11 @@ namespace CnoEvil.Components
 
         private static readonly Color BeamColor = new Color(1f, 0.69f, 0f, 0.51f);
         private static readonly Color JamTargetColor = new Color(1f, 0.75f, 0f, 1f);
-        private static readonly Color LockColor = new Color(1f, 0.2f, 0f, 0.4f);
-        private static readonly Color GuidanceColor = new Color(1f, 0f, 0f, 0.75f);
-        private static readonly Color CoverageColor = new Color(0f, 0.37f, 0f, 1f);
+        private static readonly Color LockColor = new Color(1f, 0.25f, 0.16f, 0.55f);
+        private static readonly Color GuidanceColor = new Color(1f, 0.18f, 0.16f, 0.88f);
+        private static readonly Color CoverageEdgeColor = new Color(36f / 255f, 232f / 255f, 184f / 255f, 0.85f);
+        private static readonly Color CoverageFillColor = new Color(28f / 255f, 210f / 255f, 170f / 255f, 0.22f);
+        private static readonly Color CoverageRadomeFillColor = new Color(28f / 255f, 210f / 255f, 170f / 255f, 0.09f);
 
         private class Beam
         {
@@ -41,6 +43,7 @@ namespace CnoEvil.Components
         private readonly List<RawImage> _lockLines = new List<RawImage>();
         private readonly Image _jamTarget;
         private readonly RectTransform _coverage;
+        private readonly Image _coverageFill;
         private readonly Image _coverageLeft;
         private readonly Image _coverageRight;
         private readonly Image _coverageArc;
@@ -52,9 +55,10 @@ namespace CnoEvil.Components
             _layer = PortalMFDGraphics.At("Effects", view, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1f, 1f));
 
             _coverage = PortalMFDGraphics.At("Coverage", _layer, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1f, 1f));
-            _coverageLeft = PortalMFDGraphics.Line("Left", _coverage, Vector2.zero, Vector2.up, 1f, CoverageColor);
-            _coverageRight = PortalMFDGraphics.Line("Right", _coverage, Vector2.zero, Vector2.up, 1f, CoverageColor);
-            _coverageArc = PortalMFDGraphics.Arc("Arc", _coverage, Vector2.zero, 10f, _coverageHalf * 2f, PortalShape.RingFine, CoverageColor);
+            _coverageFill = PortalMFDGraphics.Arc("Fill", _coverage, Vector2.zero, 10f, _coverageHalf * 2f, PortalShape.DiscGradient, CoverageFillColor);
+            _coverageLeft = PortalMFDGraphics.Line("Left", _coverage, Vector2.zero, Vector2.up, 1.1f, CoverageEdgeColor);
+            _coverageRight = PortalMFDGraphics.Line("Right", _coverage, Vector2.zero, Vector2.up, 1.1f, CoverageEdgeColor);
+            _coverageArc = PortalMFDGraphics.Arc("Arc", _coverage, Vector2.zero, 10f, _coverageHalf * 2f, PortalShape.RingFine, CoverageEdgeColor);
             _coverage.gameObject.SetActive(false);
 
             for (int i = 0; i < MaxBeams; i++)
@@ -128,15 +132,18 @@ namespace CnoEvil.Components
             if (half != _coverageHalf)
             {
                 _coverageHalf = half;
+                PortalMFDGraphics.SetArc(_coverageFill, half * 2f);
                 PortalMFDGraphics.SetArc(_coverageArc, half * 2f);
             }
+            _coverageFill.color = limited ? CoverageFillColor : CoverageRadomeFillColor;
+            _coverageFill.rectTransform.sizeDelta = new Vector2(r * 2f, r * 2f);
             Show(_coverageLeft, limited);
             Show(_coverageRight, limited);
             if (limited)
             {
                 float a = half * Mathf.Deg2Rad;
-                PortalMFDGraphics.SetLine(_coverageLeft.rectTransform, Vector2.zero, new Vector2(-Mathf.Sin(a), Mathf.Cos(a)) * r, 1f);
-                PortalMFDGraphics.SetLine(_coverageRight.rectTransform, Vector2.zero, new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * r, 1f);
+                PortalMFDGraphics.SetLine(_coverageLeft.rectTransform, Vector2.zero, new Vector2(-Mathf.Sin(a), Mathf.Cos(a)) * r, 1.1f);
+                PortalMFDGraphics.SetLine(_coverageRight.rectTransform, Vector2.zero, new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * r, 1.1f);
             }
             _coverageArc.rectTransform.sizeDelta = new Vector2(r * 2f, r * 2f);
         }

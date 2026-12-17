@@ -36,9 +36,10 @@ namespace CnoEvil.Components
         // A datalink missile this far away (m) or farther sits at the rim
         private const float DatalinkMissileFullRange = 20000f;
 
-        private static readonly Color ScopeColor = new Color(0.1f, 0.7f, 0.1f, 1f);
-        private static readonly Color NormalColor = new Color(0f, 1f, 0f, 1f);
-        private static readonly Color LaunchColor = new Color(1f, 0.85f, 0f, 1f);
+        private static readonly Color ScopeColor = PortalMFDGraphics.MidGreen;
+        private static readonly Color InnerRingColor = PortalMFDGraphics.GridGreen;
+        private static readonly Color NormalColor = PortalMFDGraphics.PhosphorGreen;
+        private static readonly Color LaunchColor = PortalMFDGraphics.Amber;
         private static readonly Color MwsColor = new Color(1f, 0.42f, 0f, 1f);
 
         private class Icon
@@ -79,7 +80,8 @@ namespace CnoEvil.Components
         private Image _launchArc;
         private float _launchAt = -1000f;
         private readonly Image[] _mwsArcs = new Image[2];
-        private TextMeshProUGUI _status;
+        private PortalChip _statusChip;
+        private int _lastStatusCode = -1;
 
         protected override void Build()
         {
@@ -91,9 +93,18 @@ namespace CnoEvil.Components
             _s = 0.7f * _k * IconScale;
             _scope = PortalMFDGraphics.At("Scope", Root, Mid, PortalMFDGraphics.ScopeCenter, new Vector2(1f, 1f));
 
-            // Two rings with equal spacing (rim and 0.5 R) and a small center cross
+            // Two rings with equal spacing (rim and 0.5 R), 30-deg rim ticks and a small center cross
             PortalMFDGraphics.Shape("Rim", _scope, Mid, Vector2.zero, _radius * 2f, PortalShape.RingFine, ScopeColor);
-            PortalMFDGraphics.Shape("Inner", _scope, Mid, Vector2.zero, _radius, PortalShape.RingFine, ScopeColor);
+            PortalMFDGraphics.Shape("Inner", _scope, Mid, Vector2.zero, _radius, PortalShape.RingFine, InnerRingColor);
+            for (int i = 0; i < 12; i++)
+            {
+                float a = i * 30f * Mathf.Deg2Rad;
+                Vector2 dir = new Vector2(Mathf.Sin(a), Mathf.Cos(a));
+                bool card = i % 3 == 0;
+                float len = card ? 7f : 4f;
+                PortalMFDGraphics.Line("Tick", _scope, dir * _radius, dir * (_radius - len), card ? 1.2f : 0.8f,
+                    card ? ScopeColor : PortalMFDGraphics.FaintGreen);
+            }
             float arm = _radius * 0.06f * IconScale;
             PortalMFDGraphics.Line("CrossH", _scope, new Vector2(-arm, 0f), new Vector2(arm, 0f), LineWidth, ScopeColor);
             PortalMFDGraphics.Line("CrossV", _scope, new Vector2(0f, -arm), new Vector2(0f, arm), LineWidth, ScopeColor);
@@ -106,8 +117,8 @@ namespace CnoEvil.Components
             _mwsArcs[1] = PortalMFDGraphics.Arc("MwsArc", _scope, Vector2.zero, _radius * 2f - 45f * _k, MwsArcDeg, PortalShape.RingBold, MwsColor);
             for (int i = 0; i < _mwsArcs.Length; i++) _mwsArcs[i].gameObject.SetActive(false);
 
-            _status = Label(Root, new Vector2(0f, -H * 0.5f + 12f), new Vector2(120f, 12f), string.Empty, 8f,
-                new Color(0.06f, 0.6f, 0.06f, 1f), TextAlignmentOptions.Center);
+            _statusChip = PortalMFDGraphics.Chip("StatusChip", Root, Mid, new Vector2(W * 0.5f - 32f, H * 0.5f - 12f), new Vector2(54f, 14f),
+                "CLEAR", 8f, PortalMFDGraphics.ChipGreenBg, PortalMFDGraphics.PanelBorder, PortalMFDGraphics.MidGreen, Font);
         }
 
         private Icon GetIcon(int index)
@@ -256,11 +267,18 @@ namespace CnoEvil.Components
                     mws = true;
                     mwsBrg = seeker.RelativeBearing;
                 }
-                SetText(_status, string.Empty);
+                bool anyLaunch = now - _launchAt < LaunchTime || mws;
+                bool anyLock = false;
+                for (int i = 0; i < n; i++)
+                {
+                    if (_icons[i].Locked) { anyLock = true; break; }
+                }
+                int code = anyLaunch ? 4 : (anyLock ? 3 : (n > 0 ? 2 : 1));
+                UpdateStatusChip(code);
             }
             else
             {
-                SetText(_status, "RWR OFF");
+                UpdateStatusChip(0);
                 _launchAt = -1000f;
             }
 
@@ -275,6 +293,20 @@ namespace CnoEvil.Components
                 _icons[i].Unit = null;
             }
             DropStaleHistory();
+        }
+
+        private void UpdateStatusChip(int code)
+        {
+            if (code == _lastStatusCode) return;
+            _lastStatusCode = code;
+            switch (code)
+            {
+                case 0: _statusChip.Set("RWR OFF", PortalMFDGraphics.PanelBg, PortalMFDGraphics.PanelBorder, PortalMFDGraphics.FaintGreen); break;
+                case 1: _statusChip.Set("CLEAR", PortalMFDGraphics.ChipGreenBg, PortalMFDGraphics.PanelBorder, PortalMFDGraphics.MidGreen); break;
+                case 2: _statusChip.Set("SEARCH", PortalMFDGraphics.ChipGreenBg, PortalMFDGraphics.MidGreen, PortalMFDGraphics.PhosphorGreen); break;
+                case 3: _statusChip.Set("TRACK", PortalMFDGraphics.ChipAmberBg, PortalMFDGraphics.Amber, PortalMFDGraphics.Amber); break;
+                default: _statusChip.Set("LAUNCH", PortalMFDGraphics.ChipRedBg, PortalMFDGraphics.Missile, PortalMFDGraphics.Missile); break;
+            }
         }
 
         private static bool IsMissile(RwrThreatEntry t)

@@ -22,7 +22,29 @@ namespace CnoEvil.Core
         PlayerArrow,    // ownship: narrow filled triangle
         RadarEnemy,     // B-scope hostile: open triangle with a stem
         RadarFriendly,  // B-scope friendly: ring with a stem
-        AirHat          // RWR air threat cap
+        AirHat,         // RWR air threat cap
+        DiscFilled,     // filled antialiased circle (512 px, circular scope mask / radial wedge)
+        DiscGradient    // filled circle with subtle radial gradient toward the rim (256 px, radar cone fill)
+    }
+
+    /// <summary>Compact status badge: tinted background, crisp frame and centered text.</summary>
+    public struct PortalChip
+    {
+        public RectTransform Root;
+        public Image Fill;
+        public Image Border;
+        public TextMeshProUGUI Label;
+
+        public void Set(string text, Color bg, Color border, Color textColor)
+        {
+            if (Fill != null) Fill.color = bg;
+            if (Border != null) Border.color = border;
+            if (Label != null)
+            {
+                if (Label.text != text) Label.text = text;
+                Label.color = textColor;
+            }
+        }
     }
 
     /// <summary>
@@ -35,20 +57,34 @@ namespace CnoEvil.Core
         private const int ShapeSize = 64;
         private static readonly Dictionary<PortalShape, Sprite> s_sprites = new Dictionary<PortalShape, Sprite>();
 
-        public static readonly Color Background = new Color(0.0f, 0.02f, 0.03f, 1.0f);
-        public static readonly Color QuarterFrame = new Color(0.23f, 0.71f, 0.0f, 0.78f);
-        public static readonly Color PageBorder = new Color(1.0f, 1.0f, 1.0f, 0.27f);
-        public static readonly Color ButtonBox = new Color(0.0f, 0.0f, 0.0f, 0.63f);
-        public static readonly Color TextWhite = Color.white;
-        public static readonly Color DimGreen = new Color(0.0f, 0.67f, 0.03f, 0.74f);
-        public static readonly Color RingGrey = new Color(0.23f, 0.23f, 0.23f, 1.0f);
-        public static readonly Color LabelGrey = new Color(0.32f, 0.32f, 0.32f, 1.0f);
-        public static readonly Color Hostile = new Color(1.0f, 0.39f, 0.0f, 1.0f);
-        public static readonly Color Friendly = new Color(0.0f, 0.67f, 1.0f, 1.0f);
-        public static readonly Color Missile = new Color(1.0f, 0.0f, 0.0f, 1.0f);
+        // 6th-gen emerald glass-cockpit palette (inspired by FR-80 Huntsman)
+        public static readonly Color Background = new Color(7f / 255f, 11f / 255f, 9f / 255f, 1.0f);
+        public static readonly Color PanelBg = new Color(12f / 255f, 21f / 255f, 16f / 255f, 0.92f);
+        public static readonly Color PanelBorder = new Color(30f / 255f, 86f / 255f, 52f / 255f, 1.0f);
+        public static readonly Color GridGreen = new Color(22f / 255f, 70f / 255f, 40f / 255f, 0.85f);
+        public static readonly Color FaintGreen = new Color(52f / 255f, 104f / 255f, 72f / 255f, 1.0f);
+        public static readonly Color PhosphorGreen = new Color(26f / 255f, 255f / 255f, 90f / 255f, 1.0f);
+        public static readonly Color MidGreen = new Color(70f / 255f, 225f / 255f, 120f / 255f, 1.0f);
+        public static readonly Color DimText = new Color(168f / 255f, 222f / 255f, 186f / 255f, 1.0f);
+        public static readonly Color ChipGreenBg = new Color(8f / 255f, 52f / 255f, 26f / 255f, 0.95f);
+        public static readonly Color ChipAmberBg = new Color(60f / 255f, 38f / 255f, 6f / 255f, 0.95f);
+        public static readonly Color ChipRedBg = new Color(90f / 255f, 16f / 255f, 12f / 255f, 0.95f);
+        public static readonly Color ChipNeutralBg = new Color(14f / 255f, 26f / 255f, 20f / 255f, 0.92f);
+        public static readonly Color ConeCyan = new Color(36f / 255f, 232f / 255f, 184f / 255f, 1.0f);
+
+        public static readonly Color QuarterFrame = new Color(30f / 255f, 130f / 255f, 68f / 255f, 0.92f);
+        public static readonly Color PageBorder = new Color(30f / 255f, 86f / 255f, 52f / 255f, 0.85f);
+        public static readonly Color ButtonBox = new Color(12f / 255f, 24f / 255f, 17f / 255f, 0.88f);
+        public static readonly Color TextWhite = new Color(225f / 255f, 240f / 255f, 232f / 255f, 1.0f);
+        public static readonly Color DimGreen = new Color(70f / 255f, 225f / 255f, 120f / 255f, 0.88f);
+        public static readonly Color RingGrey = new Color(26f / 255f, 82f / 255f, 48f / 255f, 0.95f);
+        public static readonly Color LabelGrey = new Color(110f / 255f, 176f / 255f, 134f / 255f, 0.95f);
+        public static readonly Color Hostile = new Color(1.0f, 0.34f, 0.16f, 1.0f);
+        public static readonly Color Friendly = new Color(0.18f, 0.78f, 1.0f, 1.0f);
+        public static readonly Color Missile = new Color(1.0f, 0.19f, 0.16f, 1.0f);
         // Datalink cyan, as the datalink strobes on the map and the AdvancedCanvas TacScreen
-        public static readonly Color DatalinkMissile = new Color(0.2f, 0.85f, 1.0f, 1.0f);
-        public static readonly Color Amber = new Color(1.0f, 0.6f, 0.0f, 1.0f);
+        public static readonly Color DatalinkMissile = new Color(0.2f, 0.88f, 1.0f, 1.0f);
+        public static readonly Color Amber = new Color(1.0f, 0.69f, 0.13f, 1.0f);
 
         // Round scopes (TSD, NAV, RWR) share one center and radius: radius = page height / 2 - ScopeInset
         public const float ScopeInset = 16f;
@@ -81,7 +117,8 @@ namespace CnoEvil.Core
         private static Sprite CreateShape(PortalShape shape)
         {
             bool large = shape == PortalShape.RingFine || shape == PortalShape.RingBold;
-            int n = large ? 512 : ShapeSize;
+            bool disc = shape == PortalShape.DiscFilled || shape == PortalShape.DiscGradient;
+            int n = (large || shape == PortalShape.DiscFilled) ? 512 : (shape == PortalShape.DiscGradient ? 256 : ShapeSize);
             float pixel = 2.0f / n; // one pixel in shape space (-1..1)
             // Large rings: half width 1 px (two pixels wide) or 3 px (six pixels wide), outer edge at the rim
             float half = (shape == PortalShape.RingBold ? 3f : 1f) * pixel;
@@ -89,6 +126,14 @@ namespace CnoEvil.Core
             {
                 float v = ((y + 0.5f) / n) * 2f - 1f;
                 float u = ((x + 0.5f) / n) * 2f - 1f;
+                if (disc)
+                {
+                    float r = Mathf.Sqrt(u * u + v * v);
+                    float edge = Mathf.Clamp01(0.5f - (r - (1f - pixel)) / pixel);
+                    if (shape == PortalShape.DiscFilled) return edge;
+                    // Radial gradient: brighter near the outer sweep arc and softly lit through the wedge
+                    return edge * Mathf.Lerp(0.32f, 1.0f, r * r);
+                }
                 float d = large
                     ? Mathf.Abs(Mathf.Sqrt(u * u + v * v) - (1f - pixel - half)) - half
                     : Distance(shape, u, v);               // signed distance, negative inside
@@ -247,6 +292,26 @@ namespace CnoEvil.Core
         public static Image Box(string name, Transform parent, Vector2 anchor, Vector2 pos, Vector2 size, Color color)
         {
             return AddImage(At(name, parent, anchor, pos, size), color, null);
+        }
+
+        /// <summary>Dark-emerald data card with a crisp 1-unit frame.</summary>
+        public static Image Card(string name, Transform parent, Vector2 anchor, Vector2 pos, Vector2 size, Color bg, Color border)
+        {
+            Image box = Box(name, parent, anchor, pos, size, bg);
+            AddImage(Stretch("Border", box.transform, 0f), border, PortalShape.Frame);
+            return box;
+        }
+
+        /// <summary>Compact status badge: tinted fill, 1-unit border and centered text.</summary>
+        public static PortalChip Chip(string name, Transform parent, Vector2 anchor, Vector2 pos, Vector2 size,
+            string text, float fontSize, Color bg, Color border, Color textColor, TMP_FontAsset font)
+        {
+            PortalChip chip = new PortalChip();
+            chip.Fill = Box(name, parent, anchor, pos, size, bg);
+            chip.Root = chip.Fill.rectTransform;
+            chip.Border = AddImage(Stretch("Border", chip.Root, 0f), border, PortalShape.Frame);
+            chip.Label = Text("Label", chip.Root, new Vector2(0.5f, 0.5f), Vector2.zero, size, text, fontSize, textColor, TextAlignmentOptions.Center, font);
+            return chip;
         }
 
         public static TextMeshProUGUI Text(string name, Transform parent, Vector2 anchor, Vector2 pos, Vector2 size,

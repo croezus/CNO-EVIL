@@ -411,8 +411,8 @@ namespace CnoEvil.Components
             TMP_FontAsset font = portal.Font;
             Vector2 mid = new Vector2(0.5f, 0.5f);
             w.Content = PortalMFDGraphics.At("Content", canvasGo.transform, mid, Vector2.zero, new Vector2(ContentHeight, ContentHeight));
-            // Black like the cockpit backdrop under a slot, and the slot frame (TacScreenPortalMFD.BuildSlot)
-            PortalMFDGraphics.AddImage(PortalMFDGraphics.Stretch("Backdrop", w.Content, 0f), Color.black, null);
+            // Deep emerald-glass backdrop under a slot, and the slot frame (TacScreenPortalMFD.BuildSlot)
+            PortalMFDGraphics.AddImage(PortalMFDGraphics.Stretch("Backdrop", w.Content, 0f), PortalMFDGraphics.Background, null);
             PortalMFDGraphics.AddImage(PortalMFDGraphics.Stretch("Frame", w.Content, 1f), PortalMFDGraphics.QuarterFrame, PortalShape.Frame);
             w.PageArea = PortalMFDGraphics.Stretch("PageArea", w.Content, Inset);
 
@@ -422,8 +422,9 @@ namespace CnoEvil.Components
             w.CutRect.gameObject.SetActive(false);
 
             PortalMFDGraphics.AddImage(PortalMFDGraphics.Stretch("Border", w.PageArea, 0f), PortalMFDGraphics.PageBorder, PortalShape.Frame);
-            w.Title = PortalMFDGraphics.Text("Title", w.PageArea, new Vector2(0f, 1f), new Vector2(31f, -14f), new Vector2(50f, 14f),
-                string.Empty, 10.5f, PortalMFDGraphics.TextWhite, TextAlignmentOptions.TopLeft, font);
+            PortalChip titleChip = PortalMFDGraphics.Chip("Title", w.PageArea, new Vector2(0f, 1f), new Vector2(28f, -12f), new Vector2(46f, 15f),
+                string.Empty, 9.5f, PortalMFDGraphics.ChipGreenBg, PortalMFDGraphics.MidGreen, PortalMFDGraphics.PhosphorGreen, font);
+            w.Title = titleChip.Label;
 
             w.Root.SetActive(false);
             w.Rig.SetActive(false);

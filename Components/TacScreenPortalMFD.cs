@@ -58,8 +58,7 @@ namespace CnoEvil.Components
         private static readonly CnoEvilConfig.PortalMFDPage[] s_cycleOrder =
         {
             CnoEvilConfig.PortalMFDPage.TSD, CnoEvilConfig.PortalMFDPage.RADAR, CnoEvilConfig.PortalMFDPage.RWR,
-            CnoEvilConfig.PortalMFDPage.EOTS, CnoEvilConfig.PortalMFDPage.SMS, CnoEvilConfig.PortalMFDPage.NAV,
-            CnoEvilConfig.PortalMFDPage.HSI
+            CnoEvilConfig.PortalMFDPage.EOTS, CnoEvilConfig.PortalMFDPage.NAV
         };
 
         // Position of a slot in the cockpit; it selects the page hotkey and the start page. The texture position of a
@@ -470,9 +469,7 @@ namespace CnoEvil.Components
             {
                 case CnoEvilConfig.PortalMFDPage.RADAR: page = new PortalPageRadar(); break;
                 case CnoEvilConfig.PortalMFDPage.RWR: page = new PortalPageRwr(); break;
-                case CnoEvilConfig.PortalMFDPage.SMS: page = new PortalPageSms(); break;
                 case CnoEvilConfig.PortalMFDPage.NAV: page = new PortalPageNav(); break;
-                case CnoEvilConfig.PortalMFDPage.HSI: page = new PortalPageHsi(); break;
                 case CnoEvilConfig.PortalMFDPage.TSD: page = new PortalPageTsd(); break;
                 default: return null;
             }
@@ -1037,13 +1034,14 @@ namespace CnoEvil.Components
                 _coverPx.Add(ToCanvas(_coverUv[i]));
                 RectTransform backdrop = PortalMFDGraphics.At("PortalMFD_Backdrop", _main, new Vector2(0.5f, 0.5f),
                     _coverPx[i].center - _mainPx.center, _coverPx[i].size);
-                PortalMFDGraphics.AddImage(backdrop, Color.black, null);
+                PortalMFDGraphics.AddImage(backdrop, PortalMFDGraphics.Background, null);
             }
 
-            // Full height; the width follows the aspect of the main screen. A screen too narrow for the minimum
-            // width scales the content down to fit it.
+            // Full height; the width follows the aspect of the main screen. A screen narrower than the minimum
+            // width gets a taller page at uniform scale so it fills 100% of the physical screen without distortion (ADR-68).
             float scale = _mainPx.height / ContentHeight;
             _contentWidth = _mainPx.width / scale;
+            float contentHeight = ContentHeight;
             float[] slotHalf = null;
             if (split != null)
             {
@@ -1063,9 +1061,10 @@ namespace CnoEvil.Components
             {
                 _contentWidth = MinContentWidth;
                 scale = Mathf.Min(_mainPx.width / MinContentWidth, scale);
+                contentHeight = Mathf.Max(ContentHeight, _mainPx.height / scale);
             }
             // Parent of new pages until AttachPage moves them into a slot
-            _content = PortalMFDGraphics.At("PortalMFD", _main, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(_contentWidth, ContentHeight));
+            _content = PortalMFDGraphics.At("PortalMFD", _main, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(_contentWidth, contentHeight));
             _content.localScale = new Vector3(scale, scale, 1f);
 
             _slots = new Slot[split != null ? split.Length : 2];
@@ -1073,7 +1072,7 @@ namespace CnoEvil.Components
             {
                 if (split == null)
                 {
-                    _slots[i] = BuildSlot(i, i == 0 ? SlotRole.Left : SlotRole.Right, _content, i == 0 ? -HalfWidth * 0.5f : HalfWidth * 0.5f, HalfWidth, ContentHeight);
+                    _slots[i] = BuildSlot(i, i == 0 ? SlotRole.Left : SlotRole.Right, _content, i == 0 ? -HalfWidth * 0.5f : HalfWidth * 0.5f, HalfWidth, contentHeight);
                     continue;
                 }
                 // One slot per physical screen, centered on it; the x scale undoes the stretch of the panel, the
@@ -1596,9 +1595,10 @@ namespace CnoEvil.Components
             slot.PageArea = PortalMFDGraphics.At("PageArea", slot.Rect, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(slot.PageWidth, slot.PageHeight));
             PortalMFDGraphics.AddImage(PortalMFDGraphics.Stretch("Border", slot.PageArea, 0f), PortalMFDGraphics.PageBorder, PortalShape.Frame);
 
-            // Page name in the top left corner, above the page (the page goes in as the first child of PageArea)
-            slot.Title = PortalMFDGraphics.Text("Title", slot.PageArea, new Vector2(0f, 1f), new Vector2(31f, -14f), new Vector2(50f, 14f),
-                string.Empty, 10.5f, PortalMFDGraphics.TextWhite, TextAlignmentOptions.TopLeft, _font);
+            // Page name badge in the top left corner, above the page (the page goes in as the first child of PageArea)
+            PortalChip titleChip = PortalMFDGraphics.Chip("Title", slot.PageArea, new Vector2(0f, 1f), new Vector2(28f, -12f), new Vector2(46f, 15f),
+                string.Empty, 9.5f, PortalMFDGraphics.ChipGreenBg, PortalMFDGraphics.MidGreen, PortalMFDGraphics.PhosphorGreen, _font);
+            slot.Title = titleChip.Label;
             return slot;
         }
 
@@ -1607,8 +1607,9 @@ namespace CnoEvil.Components
             PortalButton b = new PortalButton();
             b.Rect = PortalMFDGraphics.At("Btn_" + label, parent, anchor, pos, size);
             b.Background = PortalMFDGraphics.AddImage(b.Rect, PortalMFDGraphics.ButtonBox, null);
+            PortalMFDGraphics.AddImage(PortalMFDGraphics.Stretch("Border", b.Rect, 0f), PortalMFDGraphics.PanelBorder, PortalShape.Frame);
             b.Text = PortalMFDGraphics.Text("Text", b.Rect, new Vector2(0.5f, 0.5f), Vector2.zero, size, label, fontSize,
-                PortalMFDGraphics.TextWhite, TextAlignmentOptions.Center, _font);
+                PortalMFDGraphics.DimText, TextAlignmentOptions.Center, _font);
             return b;
         }
 
@@ -1637,10 +1638,8 @@ namespace CnoEvil.Components
             {
                 case CnoEvilConfig.PortalMFDPage.RADAR: page = new PortalPageRadar(); break;
                 case CnoEvilConfig.PortalMFDPage.RWR: page = new PortalPageRwr(); break;
-                case CnoEvilConfig.PortalMFDPage.SMS: page = new PortalPageSms(); break;
                 case CnoEvilConfig.PortalMFDPage.EOTS: page = new PortalPageEots(); break;
                 case CnoEvilConfig.PortalMFDPage.NAV: page = new PortalPageNav(); break;
-                case CnoEvilConfig.PortalMFDPage.HSI: page = new PortalPageHsi(); break;
                 default: page = new PortalPageTsd(); break;
             }
             page.Create(this, id, _content, width, height);
