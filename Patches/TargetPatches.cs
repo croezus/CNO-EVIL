@@ -141,11 +141,12 @@ namespace CnoEvil.Patches
         private static readonly Func<TargetDetector, Transform> f_scanner = FastReflection.CreateFieldGetter<TargetDetector, Transform>("scanner");
 
         [HarmonyPrefix]
-        public static bool Prefix(TargetDetector __instance, Unit target, ref bool __result)
+        public static bool Prefix(TargetDetector __instance, Unit target, ref bool __result, bool __runOriginal)
         {
             try
             {
                 if (!CnoEvilConfig.IsModActive) return true;
+                if (!__runOriginal) return false; // Another mod skipped the original before this prefix: keep its result
                 if (__instance == null || target == null || __instance is Radar || f_scanner == null) return true;
 
                 Aircraft aircraft = __instance.GetAttachedUnit() as Aircraft;

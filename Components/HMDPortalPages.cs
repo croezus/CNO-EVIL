@@ -500,9 +500,12 @@ namespace CnoEvil.Components
         /// </summary>
         private static bool SizeTexture(Window w, float widthPx, float heightPx)
         {
-            int max = Mathf.Min(4096, SystemInfo.maxTextureSize);
-            int rtW = Mathf.Clamp(Mathf.RoundToInt(widthPx * Supersample), 16, max);
-            int rtH = Mathf.Clamp(Mathf.RoundToInt(heightPx * Supersample), 16, max);
+            int maxW = Mathf.Min(4096, SystemInfo.maxTextureSize);
+            int maxH = maxW;
+            if (Screen.width > 0) maxW = Mathf.Min(maxW, Screen.width);
+            if (Screen.height > 0) maxH = Mathf.Min(maxH, Screen.height);
+            int rtW = Mathf.Clamp(Mathf.RoundToInt(widthPx * Supersample), 16, maxW);
+            int rtH = Mathf.Clamp(Mathf.RoundToInt(heightPx * Supersample), 16, maxH);
             if (w.Texture != null && w.Texture.width == rtW && w.Texture.height == rtH && w.Texture.IsCreated()) return true;
 
             w.Cam.targetTexture = null;

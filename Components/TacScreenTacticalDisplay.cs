@@ -275,7 +275,7 @@ namespace CnoEvil.Components
             item.DataTagText.fontStyle = FontStyles.Bold;
             item.DataTagText.alignment = TextAlignmentOptions.Left;
             item.DataTagText.raycastTarget = false;
-            item.DataTagText.enableWordWrapping = false;
+            item.DataTagText.textWrappingMode = TextWrappingModes.NoWrap;
             item.DataTagObject.SetActive(false);
 
             return item;
@@ -463,7 +463,7 @@ namespace CnoEvil.Components
 
             // 2. Render and position all active tracks
             Vector3 ownshipPos = _aircraft.transform.position;
-            Vector3 ownshipVel = (_aircraft.rb != null) ? _aircraft.rb.velocity : _aircraft.transform.forward * _aircraft.speed;
+            Vector3 ownshipVel = (_aircraft.rb != null) ? _aircraft.rb.linearVelocity : _aircraft.transform.forward * _aircraft.speed;
 
             // Stable 2D horizontal heading vectors (yaw-only ground plane, zero pitch & roll)
             Vector3 yawForward = _aircraft.transform.forward;
@@ -710,8 +710,8 @@ namespace CnoEvil.Components
             }
 
             position = target.transform.position;
-            velocity = (target.rb != null && target.rb.velocity.sqrMagnitude > 1f)
-                ? target.rb.velocity
+            velocity = (target.rb != null && target.rb.linearVelocity.sqrMagnitude > 1f)
+                ? target.rb.linearVelocity
                 : target.transform.forward * target.speed;
         }
 

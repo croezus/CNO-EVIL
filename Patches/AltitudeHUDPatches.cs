@@ -1,6 +1,7 @@
 using System;
 using HarmonyLib;
 using TMPro;
+using NuclearOption.PhysicalHUD;
 using CnoEvil.Core;
 using CnoEvil.Components;
 
@@ -32,6 +33,34 @@ namespace CnoEvil.Patches
             catch (Exception ex)
             {
                 PatchErrorLog.Once("Altitude_Initialize_Patch.Postfix", ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Physical 3D HUD counterpart to Altitude_Initialize_Patch (NuclearOption 0.35): attaches DetectionStatusLine
+    /// to PhysicalAltitudeGauge using its 3D TextMeshPro readouts.
+    /// </summary>
+    [HarmonyPatch(typeof(PhysicalAltitudeGauge), "Initialize")]
+    public static class PhysicalAltitudeGauge_Initialize_Patch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(PhysicalAltitudeGauge __instance, TextMeshPro ___radarAltDisplay, TextMeshPro ___absAltDisplay, Aircraft ___aircraft)
+        {
+            try
+            {
+                if (__instance == null || ___absAltDisplay == null) return;
+                DetectionStatusLine line = __instance.GetComponent<DetectionStatusLine>();
+                if (line == null)
+                {
+                    line = __instance.gameObject.AddComponent<DetectionStatusLine>();
+                    line.Initialize(___radarAltDisplay, ___absAltDisplay);
+                }
+                line.SetAircraft(___aircraft);
+            }
+            catch (Exception ex)
+            {
+                PatchErrorLog.Once("PhysicalAltitudeGauge_Initialize_Patch.Postfix", ex);
             }
         }
     }

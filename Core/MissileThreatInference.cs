@@ -85,7 +85,7 @@ namespace CnoEvil.Core
             List<Unit> units = UnitRegistry.allUnits;
             if (units == null) return null;
 
-            Vector3 vel = missile.rb.velocity;
+            Vector3 vel = missile.rb.linearVelocity;
             float speedSqr = vel.sqrMagnitude;
             if (speedSqr < MinSpeed * MinSpeed) return null;
             Vector3 velFlat = new Vector3(vel.x, 0.0f, vel.z);

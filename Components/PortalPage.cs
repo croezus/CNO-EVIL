@@ -271,7 +271,7 @@ namespace CnoEvil.Components
                 c.Hostile = false;
                 c.Live = true;
                 c.Tier = IdentTier.High;
-                Vector3 v = u.rb != null ? u.rb.velocity : u.transform.forward * u.speed;
+                Vector3 v = u.rb != null ? u.rb.linearVelocity : u.transform.forward * u.speed;
                 c.Velocity = new Vector3(v.x, 0f, v.z);
                 c.HasVelocity = c.Velocity.sqrMagnitude > MinVectorSpeedSq;
                 list.Add(c);

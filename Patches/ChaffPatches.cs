@@ -5,6 +5,8 @@ using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
+using TMPro;
+using NuclearOption.PhysicalHUD;
 using CnoEvil.Components;
 using CnoEvil.Core;
 using CnoEvil.Config;
@@ -112,9 +114,10 @@ namespace CnoEvil.Patches
         }
 
         [HarmonyPrefix]
-        public static bool Prefix(ref bool __result)
+        public static bool Prefix(ref bool __result, bool __runOriginal)
         {
             if (!CnoEvilConfig.IsModActive) return true;
+            if (!__runOriginal) return false; // Another mod skipped the original before this prefix: keep its result
             // false: the prefix of the plugin skips the vanilla OnChaff, as the CNO-EVIL prefix does
             __result = false;
             return false;
@@ -164,11 +167,12 @@ namespace CnoEvil.Patches
         }
 
         [HarmonyPrefix]
-        public static bool Prefix(ChaffEjector e, ref bool __result)
+        public static bool Prefix(ChaffEjector e, ref bool __result, bool __runOriginal)
         {
             try
             {
                 if (!CnoEvilConfig.IsModActive || e == null || !CountermeasureProgram.Runs(e.aircraft)) return true;
+                if (!__runOriginal) return false; // Another mod skipped the original before this prefix: keep its result
                 __result = true;
                 return false;
             }
@@ -195,10 +199,10 @@ namespace CnoEvil.Patches
         {
             try
             {
-                if (s_skipping || !Blocked(__instance, __instance.activeIndex)) return;
+                if (s_skipping || !__instance.activeIndex.HasValue || !Blocked(__instance, __instance.activeIndex.Value)) return;
                 s_skipping = true;
                 // At most two mod stations to skip
-                for (int i = 0; i < 2 && Blocked(__instance, __instance.activeIndex); i++)
+                for (int i = 0; i < 2 && __instance.activeIndex.HasValue && Blocked(__instance, __instance.activeIndex.Value); i++)
                 {
                     __instance.NextCountermeasure();
                 }
@@ -335,7 +339,7 @@ namespace CnoEvil.Patches
                 radarPos = (scan != null) ? scan.position : missile.owner.transform.position;
             }
             DopplerResult doppler = DopplerClutterProcessor.ProcessDopplerAndClutter(radarPos, Vector3.zero,
-                aircraft.transform.position, aircraft.rb.velocity, CnoEvilConfig.EffectiveNotchThreshold, false, 1.0f);
+                aircraft.transform.position, aircraft.rb.linearVelocity, CnoEvilConfig.EffectiveNotchThreshold, false, 1.0f);
             return doppler.IsInsideClutterNotch;
         }
     }
@@ -353,11 +357,11 @@ namespace CnoEvil.Patches
         {
             try
             {
-                if (___aircraft == null || ___counterName == null || ___counterAmmo == null || !PlayerSettings.hudWeapons) return;
+                if (___aircraft == null || ___counterName == null || ___counterAmmo == null || PlayerSettings.hudWeapons != 1) return;
                 CountermeasureManager manager = ___aircraft.countermeasureManager;
                 IList stations = ChaffDispenserSetup.Stations(manager);
-                if (stations == null || manager.activeIndex >= stations.Count) return;
-                Countermeasure active = ChaffDispenserSetup.FirstCountermeasure(stations[manager.activeIndex]);
+                if (stations == null || !manager.activeIndex.HasValue || manager.activeIndex.Value >= stations.Count) return;
+                Countermeasure active = ChaffDispenserSetup.FirstCountermeasure(stations[manager.activeIndex.Value]);
 
                 ChaffEjector chaff = active as ChaffEjector;
                 if (chaff != null)
@@ -386,6 +390,55 @@ namespace CnoEvil.Patches
             catch (Exception ex)
             {
                 PatchErrorLog.Once("CountermeasureIndicator_Refresh_Patch", ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Physical 3D HUD countermeasure indicator (NuclearOption 0.35): counterpart to CountermeasureIndicator_Refresh_Patch.
+    /// Shows CHAFF / DECOY / XMIT when PlayerSettings.hudWeapons == 0 (Physical 3D HUD).
+    /// </summary>
+    [HarmonyPatch(typeof(PhysicalCounterMeasureIndicator), "Refresh")]
+    public static class PhysicalCounterMeasureIndicator_Refresh_Patch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Aircraft ___aircraft, MeshRenderer ___counterImage, TextMeshPro ___counterName, TextMeshPro ___counterAmmo)
+        {
+            try
+            {
+                if (___aircraft == null || ___counterName == null || ___counterAmmo == null || PlayerSettings.hudWeapons != 0) return;
+                CountermeasureManager manager = ___aircraft.countermeasureManager;
+                IList stations = ChaffDispenserSetup.Stations(manager);
+                if (stations == null || !manager.activeIndex.HasValue || manager.activeIndex.Value >= stations.Count) return;
+                Countermeasure active = ChaffDispenserSetup.FirstCountermeasure(stations[manager.activeIndex.Value]);
+
+                ChaffEjector chaff = active as ChaffEjector;
+                if (chaff != null)
+                {
+                    bool decoy = DecoyDispenserSetup.IsDecoyEjector(chaff);
+                    ___counterName.text = decoy ? DecoyDispenserSetup.HudLabel : ChaffDispenserSetup.HudLabel;
+                    Color color = chaff.ammo > 0 ? Color.green : Color.grey;
+                    float transmit = decoy ? ChaffCloudRegistry.DecoyTransmitTimeLeft(___aircraft) : 0.0f;
+                    if (transmit > 0.0f)
+                    {
+                        ___counterAmmo.SetText("XMIT {0}", Mathf.Ceil(transmit));
+                        color = Color.yellow;
+                    }
+                    else
+                    {
+                        ___counterAmmo.SetText("{0}", chaff.ammo);
+                    }
+                    ___counterName.color = color;
+                    ___counterAmmo.color = color;
+                    if (___counterImage != null)
+                    {
+                        HUDMeshRendererHelper.SetColor(___counterImage, PhysicalHUDApp.BaseColorId, color);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                PatchErrorLog.Once("PhysicalCounterMeasureIndicator_Refresh_Patch", ex);
             }
         }
     }

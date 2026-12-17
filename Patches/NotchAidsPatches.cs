@@ -1,7 +1,10 @@
 using System;
+using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
+using NuclearOption.PhysicalHUD;
 using CnoEvil.Config;
+using CnoEvil.Core;
 
 namespace CnoEvil.Patches
 {
@@ -95,6 +98,38 @@ namespace CnoEvil.Patches
                 if (!ShouldSuppress) return;
                 SetActive(___notchLine, false);
                 SetActive(___notchIndicator, false);
+            }
+        }
+
+        // Physical 3D HUD notch steering box (NuclearOption 0.35): counterpart to ThreatItem_AlignNotchIndicator_Patch
+        [HarmonyPatch]
+        public static class PhysicalThreatDisplayOverlay_NotchIndicator_UpdateSteering_Patch
+        {
+            private static Func<object, GameObject> s_getGameObject;
+
+            [HarmonyTargetMethod]
+            public static MethodBase TargetMethod()
+            {
+                Type notchType = AccessTools.Inner(typeof(PhysicalThreatDisplayOverlay), "NotchIndicatorInstance");
+                if (notchType == null) return null;
+                s_getGameObject = FastReflection.CreateFieldGetter<GameObject>(notchType, "gameObject");
+                return AccessTools.Method(notchType, "UpdateSteering");
+            }
+
+            [HarmonyPrefix]
+            public static bool Prefix(object __instance)
+            {
+                try
+                {
+                    if (!ShouldSuppress) return true;
+                    if (s_getGameObject != null) SetActive(s_getGameObject(__instance), false);
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    PatchErrorLog.Once("PhysicalThreatDisplayOverlay_NotchIndicator_UpdateSteering_Patch", ex);
+                    return true;
+                }
             }
         }
     }

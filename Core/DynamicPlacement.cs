@@ -464,7 +464,7 @@ namespace CnoEvil.Core
         private static void LoadTrees(Context ctx)
         {
             // Inactive objects too: a headless server turns off the DetailRenderer, but the map has the same trees
-            NuclearOption.Effects.TreeRenderer[] renderers = UnityEngine.Object.FindObjectsOfType<NuclearOption.Effects.TreeRenderer>(true);
+            NuclearOption.Effects.TreeRenderer[] renderers = UnityEngine.Object.FindObjectsByType<NuclearOption.Effects.TreeRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < renderers.Length; i++)
             {
                 TextAsset positions = renderers[i].PositionData;
@@ -1017,7 +1017,7 @@ namespace CnoEvil.Core
             if (ctx.Roads == null) return false;
             GlobalPosition nearest;
             Vector3 direction;
-            if (!ctx.Roads.TryGetNearestPoint(GlobalPositionExtensions.ToGlobalPosition(local), out nearest, out direction)) return false;
+            if (!ctx.Roads.TryGetNearestPoint(GlobalPositionExtensions.ToGlobalPosition(local), out nearest, out direction, out _)) return false;
             distance = FlatDistance(nearest.ToLocalPosition(), local);
             return true;
         }
@@ -1163,7 +1163,7 @@ namespace CnoEvil.Core
             {
                 GlobalPosition nearest;
                 Vector3 direction;
-                if (ctx.TaxiNetworks[i].TryGetNearestPoint(global, out nearest, out direction) && FlatDistance(nearest.ToLocalPosition(), local) < TaxiClearanceMeters) return true;
+                if (ctx.TaxiNetworks[i].TryGetNearestPoint(global, out nearest, out direction, out _) && FlatDistance(nearest.ToLocalPosition(), local) < TaxiClearanceMeters) return true;
             }
             return false;
         }

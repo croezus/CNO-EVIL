@@ -215,7 +215,7 @@ namespace CnoEvil.Components
 
             Unit primary = PrimaryTarget();
             Vector3 ownPos = own.transform.position;
-            Vector3 ownVel = own.rb != null ? own.rb.velocity : own.transform.forward * own.speed;
+            Vector3 ownVel = own.rb != null ? own.rb.linearVelocity : own.transform.forward * own.speed;
             float heading = HeadingDeg(own.transform);
             TickLimits(radar, heading);
             bool aviation = PlayerSettings.unitSystem == PlayerSettings.UnitSystem.Imperial;
@@ -362,7 +362,7 @@ namespace CnoEvil.Components
                 Contact c = GetContact(u, now);
                 c.LastOwnSensor = now;
                 c.SensorPos = u.transform.position;
-                c.SensorVel = (u.rb != null && u.rb.velocity.sqrMagnitude > 1f) ? u.rb.velocity : u.transform.forward * u.speed;
+                c.SensorVel = (u.rb != null && u.rb.linearVelocity.sqrMagnitude > 1f) ? u.rb.linearVelocity : u.transform.forward * u.speed;
             }
         }
 

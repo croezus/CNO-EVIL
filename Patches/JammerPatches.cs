@@ -4,6 +4,7 @@ using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
+using TMPro;
 using CnoEvil.Components;
 using CnoEvil.Core;
 using CnoEvil.Config;
@@ -202,6 +203,8 @@ namespace CnoEvil.Patches
     {
         private static Func<object, Image> s_getImage;
         private static Func<object, Text> s_getText;
+        private static Func<object, MeshRenderer> s_getMeshRenderer;
+        private static Func<object, TextMeshPro> s_getTmpText;
 
         public static MethodBase TargetMethod()
         {
@@ -209,7 +212,9 @@ namespace CnoEvil.Patches
             if (iconType == null) return null;
             s_getImage = FastReflection.CreateFieldGetter<Image>(iconType, "image");
             s_getText = FastReflection.CreateFieldGetter<Text>(iconType, "text");
-            if (s_getImage == null || s_getText == null) return null;
+            s_getMeshRenderer = FastReflection.CreateFieldGetter<MeshRenderer>(iconType, "meshRenderer");
+            s_getTmpText = FastReflection.CreateFieldGetter<TextMeshPro>(iconType, "tmpText");
+            if (s_getImage == null && s_getMeshRenderer == null) return null;
             return AccessTools.Method(iconType, "Position");
         }
 
@@ -220,11 +225,28 @@ namespace CnoEvil.Patches
             {
                 if (!__result || !CnoEvilConfig.IsModActive || !CnoEvilConfig.EnableHMDJamCue.Value) return;
 
-                // Vanilla Position sets enabled every frame; the postfix runs before the frame renders
-                Image image = s_getImage(__instance);
-                if (image != null) image.enabled = false;
-                Text text = s_getText(__instance);
-                if (text != null) text.enabled = false;
+                // Vanilla Position sets enabled every frame (2D image/text and 3D meshRenderer/tmpText);
+                // the postfix runs before the frame renders
+                if (s_getImage != null)
+                {
+                    Image image = s_getImage(__instance);
+                    if (image != null) image.enabled = false;
+                }
+                if (s_getText != null)
+                {
+                    Text text = s_getText(__instance);
+                    if (text != null) text.enabled = false;
+                }
+                if (s_getMeshRenderer != null)
+                {
+                    MeshRenderer meshRenderer = s_getMeshRenderer(__instance);
+                    if (meshRenderer != null) meshRenderer.enabled = false;
+                }
+                if (s_getTmpText != null)
+                {
+                    TextMeshPro tmpText = s_getTmpText(__instance);
+                    if (tmpText != null) tmpText.enabled = false;
+                }
             }
             catch (Exception ex)
             {

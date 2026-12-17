@@ -40,7 +40,7 @@ namespace CnoEvil
             Log = Logger;
             CnoEvil.Core.EvilLog.Initialize();
 
-            Log.LogInfo(string.Format("Initializing {0} v{1}...", ModName, ModVersion));
+            Log.LogInfo(string.Format("Initializing {0} v{1} (game {2}, Unity {3})...", ModName, ModVersion, UnityEngine.Application.version, UnityEngine.Application.unityVersion));
 
             // Carry the config over from the old Radio Wars GUID once, so player settings survive the rename
             MigrateLegacyConfigFile();
@@ -93,11 +93,19 @@ namespace CnoEvil
             Log.LogInfo(string.Format("Minimum Detection SNR: {0} dB", CnoEvilConfig.EffectiveMinSNR));
             Log.LogInfo(string.Format("4/3 Earth Curvature Refraction: {0}", CnoEvilConfig.EarthCurvatureEnabled.Value));
 
-            // Attach Telemetry & Visualizer HUD
-            gameObject.AddComponent<CnoEvil.Components.CnoEvilDebugHUD>();
-            gameObject.AddComponent<CnoEvil.Components.RadarDebugVisualizer>();
-            gameObject.AddComponent<CnoEvil.Components.DatalinkDebugVisualizer>();
-            Log.LogInfo("CNO-EVIL Debug Visualizer (F11 Gizmos), Datalink Visualizer (F8), & Telemetry HUD (F9) attached.");
+            // Attach Telemetry & Visualizer HUD. A dedicated server without graphics gets no overlays: they only draw
+            // (textures, Shader.Find, IMGUI) and read the keyboard.
+            if (CnoEvil.Core.Headless.IsHeadless)
+            {
+                Log.LogInfo("CNO-EVIL: no graphics device (dedicated server), debug overlays are not attached.");
+            }
+            else
+            {
+                gameObject.AddComponent<CnoEvil.Components.CnoEvilDebugHUD>();
+                gameObject.AddComponent<CnoEvil.Components.RadarDebugVisualizer>();
+                gameObject.AddComponent<CnoEvil.Components.DatalinkDebugVisualizer>();
+                Log.LogInfo("CNO-EVIL Debug Visualizer (F11 Gizmos), Datalink Visualizer (F8), & Telemetry HUD (F9) attached.");
+            }
 
             // Listen for scene/match lifecycle to clear tactical intelligence on mission reset
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;

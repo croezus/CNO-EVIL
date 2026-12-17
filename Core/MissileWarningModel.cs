@@ -127,7 +127,7 @@ namespace CnoEvil.Core
             PhysRWRReceiver rwr = PhysRWRReceiver.Get(aircraft);
             Radar ownRadar = aircraft.radar as Radar;
             Vector3 ownPos = aircraft.transform.position;
-            Vector3 ownVel = aircraft.rb != null ? aircraft.rb.velocity : Vector3.zero;
+            Vector3 ownVel = aircraft.rb != null ? aircraft.rb.linearVelocity : Vector3.zero;
             bool mirror = CnoEvilNet.IsMirrorClient;
             float holdTime = Mathf.Max(0.0f, CnoEvilConfig.MissileWarningHold_s.Value);
             float releaseTime = Mathf.Max(0.0f, CnoEvilConfig.MissileWarningRelease_s.Value);
@@ -163,7 +163,7 @@ namespace CnoEvil.Core
                 if (kinematics)
                 {
                     pos = truePos;
-                    vel = m.rb != null ? m.rb.velocity : Vector3.zero;
+                    vel = m.rb != null ? m.rb.linearVelocity : Vector3.zero;
                 }
                 else
                 {

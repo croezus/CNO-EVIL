@@ -455,7 +455,7 @@ namespace CnoEvil.Core
             for (int i = 0; i < sets.Length; i++)
             {
                 HardpointSet set = sets[i];
-                if (set != null && set.weaponMount != null && set.weaponMount.radar) return true;
+                if (set != null && set.mount.WeaponMount != null && set.mount.WeaponMount.radar) return true;
             }
             return false;
         }
@@ -478,7 +478,7 @@ namespace CnoEvil.Core
             for (int i = 0; i < sets.Length; i++)
             {
                 HardpointSet set = sets[i];
-                if (set == null || set.weaponMount == null || !set.weaponMount.radar || set.hardpoints == null) continue;
+                if (set == null || set.mount.WeaponMount == null || !set.mount.WeaponMount.radar || set.hardpoints == null) continue;
                 for (int h = 0; h < set.hardpoints.Count; h++)
                 {
                     Hardpoint hp = set.hardpoints[h];

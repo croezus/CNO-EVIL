@@ -132,7 +132,7 @@ namespace CnoEvil.Core
             if (!any) return;
 
             s_aircraft = aircraft;
-            s_restoreIndex = manager.activeIndex;
+            s_restoreIndex = manager.activeIndex ?? 0;
             s_interval = Mathf.Max(0.0f, interval);
             s_nextType = Flare;
             s_firingType = -1;

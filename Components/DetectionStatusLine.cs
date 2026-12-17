@@ -20,11 +20,12 @@ namespace CnoEvil.Components
     /// </summary>
     public class DetectionStatusLine : MonoBehaviour
     {
-        private TextMeshProUGUI _source;
+        private TMP_Text _source;
         private Aircraft _aircraft;
         private float _syncedFontSize = -1.0f;
-        private TextMeshProUGUI _text;
-        private TextMeshProUGUI _rcsText;
+        private Color _syncedColor;
+        private TMP_Text _text;
+        private TMP_Text _rcsText;
         private DetectionTier _shownTier = (DetectionTier)255;
         private DetectionTier _localTier = DetectionTier.None;
         private Aircraft _localAircraft;
@@ -34,39 +35,64 @@ namespace CnoEvil.Components
         private float _nextRcsEvaluate;
         private float _shownRcs = -1.0f;
 
-        private TextMeshProUGUI _xmitText;
+        private TMP_Text _xmitText;
         private int _shownXmit = -1;
 
-        public void Initialize(TextMeshProUGUI radarAlt, TextMeshProUGUI absAlt)
+        public void Initialize(TMP_Text radarAlt, TMP_Text absAlt)
         {
             if (_text != null || absAlt == null) return;
             _source = absAlt;
 
-            // Lines below the radar altitude (which is below the absolute altitude), with the vanilla spacing of the two readouts
-            RectTransform srcRect = absAlt.rectTransform;
-            Vector2 step = Vector2.zero;
-            float first = 1.0f;
-            if (radarAlt != null)
+            if (absAlt is TextMeshProUGUI)
             {
-                step = radarAlt.rectTransform.anchoredPosition - srcRect.anchoredPosition;
-                first = 2.0f;
-            }
-            if (step.sqrMagnitude < 1.0f)
-            {
-                step = new Vector2(0.0f, -absAlt.fontSize * 1.2f);
-                first = 1.0f;
-            }
+                // 2D legacy HUD: lines below the radar altitude using RectTransform anchoredPosition
+                RectTransform srcRect = absAlt.rectTransform;
+                Vector2 step = Vector2.zero;
+                float first = 1.0f;
+                if (radarAlt != null)
+                {
+                    step = radarAlt.rectTransform.anchoredPosition - srcRect.anchoredPosition;
+                    first = 2.0f;
+                }
+                if (step.sqrMagnitude < 1.0f)
+                {
+                    step = new Vector2(0.0f, -absAlt.fontSize * 1.2f);
+                    first = 1.0f;
+                }
 
-            _text = CreateLine(absAlt, "CnoEvil_DetectionStatus", srcRect.anchoredPosition + first * step);
-            _rcsText = CreateLine(absAlt, "CnoEvil_OwnRCS", srcRect.anchoredPosition + (first + 1.0f) * step);
-            _xmitText = CreateLine(absAlt, "CnoEvil_DecoyXmit", srcRect.anchoredPosition + (first + 2.0f) * step);
+                _text = CreateLine2D(absAlt, "CnoEvil_DetectionStatus", srcRect.anchoredPosition + first * step);
+                _rcsText = CreateLine2D(absAlt, "CnoEvil_OwnRCS", srcRect.anchoredPosition + (first + 1.0f) * step);
+                _xmitText = CreateLine2D(absAlt, "CnoEvil_DecoyXmit", srcRect.anchoredPosition + (first + 2.0f) * step);
+            }
+            else
+            {
+                // 3D Physical HUD: lines below the radar altitude using Transform localPosition
+                Vector3 srcPos = absAlt.transform.localPosition;
+                Vector3 step = Vector3.zero;
+                float first = 1.0f;
+                if (radarAlt != null)
+                {
+                    step = radarAlt.transform.localPosition - srcPos;
+                    first = 2.0f;
+                }
+                if (step.sqrMagnitude < 1e-6f)
+                {
+                    float approxH = Mathf.Max(0.01f, absAlt.fontSize * 0.12f * absAlt.transform.localScale.y);
+                    step = new Vector3(0.0f, -approxH, 0.0f);
+                    first = 1.0f;
+                }
+
+                _text = CreateLine3D(absAlt, "CnoEvil_DetectionStatus", srcPos + first * step);
+                _rcsText = CreateLine3D(absAlt, "CnoEvil_OwnRCS", srcPos + (first + 1.0f) * step);
+                _xmitText = CreateLine3D(absAlt, "CnoEvil_DecoyXmit", srcPos + (first + 2.0f) * step);
+            }
         }
 
-        private static TextMeshProUGUI CreateLine(TextMeshProUGUI source, string name, Vector2 position)
+        private static TMP_Text CreateLine2D(TMP_Text source, string name, Vector2 position)
         {
             GameObject clone = Instantiate(source.gameObject, source.transform.parent);
             clone.name = name;
-            TextMeshProUGUI text = clone.GetComponent<TextMeshProUGUI>();
+            TMP_Text text = clone.GetComponent<TMP_Text>();
             if (text == null)
             {
                 Destroy(clone);
@@ -76,6 +102,22 @@ namespace CnoEvil.Components
             text.text = string.Empty;
             text.enabled = false;
             text.rectTransform.anchoredPosition = position;
+            return text;
+        }
+
+        private static TMP_Text CreateLine3D(TMP_Text source, string name, Vector3 localPosition)
+        {
+            GameObject clone = Instantiate(source.gameObject, source.transform.parent);
+            clone.name = name;
+            TMP_Text text = clone.GetComponent<TMP_Text>();
+            if (text == null)
+            {
+                Destroy(clone);
+                return null;
+            }
+            text.text = string.Empty;
+            text.enabled = false;
+            text.transform.localPosition = localPosition;
             return text;
         }
 
@@ -99,16 +141,26 @@ namespace CnoEvil.Components
             }
         }
 
-        // The vanilla RefreshSettings sets the font size of the source text (HUD or HMD text size)
+        // The vanilla RefreshSettings sets the font size and theme color of the source text (HUD or HMD)
         private void SyncFontSize()
         {
             if (_source == null) return;
             float size = _source.fontSize;
-            if (size == _syncedFontSize) return;
-            _syncedFontSize = size;
-            if (_text != null) _text.fontSize = size;
-            if (_rcsText != null) _rcsText.fontSize = size;
-            if (_xmitText != null) _xmitText.fontSize = size;
+            if (size != _syncedFontSize)
+            {
+                _syncedFontSize = size;
+                if (_text != null) _text.fontSize = size;
+                if (_rcsText != null) _rcsText.fontSize = size;
+                if (_xmitText != null) _xmitText.fontSize = size;
+            }
+            Color color = _source.color;
+            if (color != _syncedColor)
+            {
+                _syncedColor = color;
+                if (_text != null) _text.color = color;
+                if (_rcsText != null) _rcsText.color = color;
+                if (_xmitText != null) _xmitText.color = color;
+            }
         }
 
         private void RefreshDetection(Aircraft aircraft)

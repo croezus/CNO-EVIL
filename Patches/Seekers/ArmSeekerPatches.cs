@@ -110,8 +110,10 @@ namespace CnoEvil.Patches
         }
 
         [HarmonyPrefix]
-        public static bool Prefix(ARMSeeker __instance, MethodBase __originalMethod, ref Radar __result, Missile ___missile, GlobalPosition ___knownPos, ref Radar ___targetedRadar, List<Radar> ___recentReturns)
+        public static bool Prefix(ARMSeeker __instance, MethodBase __originalMethod, ref Radar __result, Missile ___missile, GlobalPosition ___knownPos, ref Radar ___targetedRadar, List<Radar> ___recentReturns, bool __runOriginal)
         {
+            // Another mod skipped the original before this prefix: keep its result
+            if (!__runOriginal) return false;
             try
             {
                 float range = MunitionCatalog.ArmActivationRange;

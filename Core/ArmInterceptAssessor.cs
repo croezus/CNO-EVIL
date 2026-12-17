@@ -256,7 +256,7 @@ namespace CnoEvil.Core
                 if (m.targetID != arm.persistentID) continue;
 
                 Vector3 intPos = m.transform.position;
-                Vector3 intVel = m.rb != null ? m.rb.velocity : Vector3.zero;
+                Vector3 intVel = m.rb != null ? m.rb.linearVelocity : Vector3.zero;
                 Vector3 rel = armPos - intPos;
                 Vector3 relVel = armVel - intVel;
                 float v2 = relVel.sqrMagnitude;

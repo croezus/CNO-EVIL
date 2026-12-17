@@ -437,7 +437,7 @@ namespace CnoEvil.Patches
         [HarmonyTranspiler]
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            var getVelocity = AccessTools.PropertyGetter(typeof(Rigidbody), "velocity");
+            var getVelocity = AccessTools.PropertyGetter(typeof(Rigidbody), "linearVelocity");
             var leadVelocity = AccessTools.Method(typeof(AIPilotCombatModes_FlyToTarget_Patch), "KnownLeadVelocity");
             var codes = new List<CodeInstruction>(instructions);
             for (int i = 0; i < codes.Count; i++)
@@ -456,7 +456,7 @@ namespace CnoEvil.Patches
             }
             if (CnoEvilPlugin.Log != null)
             {
-                CnoEvilPlugin.Log.LogWarning("AIPilotCombatModes_FlyToTarget_Patch: Rigidbody.velocity read not found, vanilla lead kept");
+                CnoEvilPlugin.Log.LogWarning("AIPilotCombatModes_FlyToTarget_Patch: Rigidbody.linearVelocity read not found, vanilla lead kept");
             }
             return codes;
         }
@@ -497,7 +497,7 @@ namespace CnoEvil.Patches
         {
             try
             {
-                Vector3 trueVel = rb.velocity;
+                Vector3 trueVel = rb.linearVelocity;
                 if (!CnoEvilConfig.IsModActive || self == null || f_getCurrentTarget == null || f_getAircraft == null) return trueVel;
 
                 Unit target = f_getCurrentTarget(self);
@@ -511,7 +511,7 @@ namespace CnoEvil.Patches
             catch (Exception ex)
             {
                 PatchErrorLog.Once("AIPilotCombatModes_FlyToTarget_Patch.KnownLeadVelocity", ex);
-                return (rb != null) ? rb.velocity : Vector3.zero;
+                return (rb != null) ? rb.linearVelocity : Vector3.zero;
             }
         }
     }
@@ -574,7 +574,7 @@ namespace CnoEvil.Patches
                 if (seeker is BallisticMissileGuidance) return;
 
                 GlobalPosition gPos = __instance.GlobalPosition();
-                Vector3 vel = __instance.rb != null ? __instance.rb.velocity : Vector3.zero;
+                Vector3 vel = __instance.rb != null ? __instance.rb.linearVelocity : Vector3.zero;
 
                 // 1. Universal Battlefield Boundary, Deep Water & Edge-of-Atmosphere Check
                 // Uses true world coordinates (GlobalPosition), completely immune to floating origin offsets!

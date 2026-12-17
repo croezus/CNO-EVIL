@@ -52,6 +52,7 @@ namespace CnoEvil.Components
         private static readonly Func<TacScreen, TextMeshProUGUI> s_getTimeDisplay = FastReflection.CreateFieldGetter<TacScreen, TextMeshProUGUI>("timeDisplay");
         private static readonly Func<TacScreen, Material> s_getScreenMaterial = FastReflection.CreateFieldGetter<TacScreen, Material>("screenMaterial");
         private static readonly Func<Cockpit, Renderer> s_getScreenRenderer = FastReflection.CreateFieldGetter<Cockpit, Renderer>("tacScreenRender");
+        private static readonly Func<BootHandler, bool> s_getIsBooting = FastReflection.CreateFieldGetter<BootHandler, bool>("IsBooting");
 
         // Order of the page hotkeys
         private static readonly CnoEvilConfig.PortalMFDPage[] s_cycleOrder =
@@ -143,11 +144,19 @@ namespace CnoEvil.Components
         // Modded cockpits: from the UV islands of the cockpit screen mesh (Tools/inspect_modded_aircraft.py).
         private static readonly Dictionary<string, ScreenLayout> s_layouts = new Dictionary<string, ScreenLayout>
         {
-            { "tacScreen_CAS1", new ScreenLayout(Px(0f, 149f, 1024f, 363f), null) },
-            { "tacScreen_trainer", new ScreenLayout(Px(0f, 149f, 1024f, 363f), null) },
-            { "VTOLTrainer1_tacscreen", new ScreenLayout(Px(0f, 149f, 1024f, 363f), null) },
-            { "tacScreen_fighter1", new ScreenLayout(Px(0f, 149f, 1024f, 363f), null) },
-            { "tacScreen_smallFighter1", new ScreenLayout(Px(0f, 149f, 1024f, 363f), null) },
+            { "tacScreen_CAS1", new ScreenLayout(Px(0f, 149f, 1023f, 361f), null) },
+            { "tacScreen_trainer", new ScreenLayout(Px(0f, 149f, 1023f, 363f), null) },
+            { "VTOLTrainer1_tacscreen", new ScreenLayout(Px(1f, 147f, 1022f, 365f), null) },
+            { "tacScreen_VTOLTrainer", new ScreenLayout(Px(1f, 147f, 1022f, 365f), null) },
+            // C-75 Mercator: mesh cargoJet1_tacscreen, side-by-side seats; the main MFD (MainLeft, LeftScreenBorder)
+            // u 0..512 v 146..512 (0.301 x 0.215 m, stretch 1.00) shows again on the copilot seat. One page on the full screen.
+            // MainRight (flight instruments, stores, status) and TelemetryPanel (v 0..146) keep their vanilla panels.
+            { "tacScreen_CargoJet1", new ScreenLayout(Px(0f, 146f, 512f, 366f), new[]
+                {
+                    new PhysicalScreen(Px(0f, 146f, 512f, 366f), 1.00f, SlotRole.Left)
+                }) },
+            { "tacScreen_fighter1", new ScreenLayout(Px(0f, 151f, 1024f, 361f), null) },
+            { "tacScreen_smallFighter1", new ScreenLayout(Px(3f, 150f, 1020f, 362f), null) },
             { "tacScreen_UFO", new ScreenLayout(Px(0f, 149f, 1024f, 363f), null) },
             // UVs of the cockpit mesh EW1_targetScreen (outer screen u 0..0.5596, inner u 0.5555..0.9992, v 0.2542..1);
             // 2 px kept clear on each side of the overlap
@@ -157,8 +166,8 @@ namespace CnoEvil.Components
                     new PhysicalScreen(Px(571f, 130f, 453f, 382f), 1.04f, SlotRole.Right)
                 }) },
             { "tacScreen_Multirole1", new ScreenLayout(Px(0f, 128f, 768f, 384f), null) },
-            { "tacScreen_AttackHelo1", new ScreenLayout(Px(0f, 128f, 768f, 384f), null) },
-            { "tacScreen_UtilityHelo1", new ScreenLayout(Px(0f, 128f, 535f, 384f), null) },
+            { "tacScreen_AttackHelo1", new ScreenLayout(Px(0f, 129f, 768f, 383f), null) },
+            { "tacScreen_UtilityHelo1", new ScreenLayout(Px(0f, 127f, 538f, 385f), null) },
             // SFB-81: mesh sfb_tacscreen, side-by-side seats; the main MFD (MainPanel, TimePanel) u 0..588 v 144..512
             // shows again on the other seat. One page on the full screen (user choice). The engine, stores (turned
             // -90), flight instrument, status gauge and system screens keep their vanilla panels.
@@ -173,7 +182,7 @@ namespace CnoEvil.Components
                 {
                     new PhysicalScreen(Px(3f, 146f, 583f, 342f), 1.00f, SlotRole.Left)
                 }) },
-            { "tacScreen_cricket", new ScreenLayout(Px(0f, 0f, 809f, 512f), null) },
+            { "tacScreen_cricket", new ScreenLayout(Px(1f, 0f, 808f, 512f), null) },
             // QuadVTOL1: mesh quadVTOL1_tacscreen, side-by-side seats; two MFDs, left (Buttons, Radar, cameras, time)
             // u 1..512 v 142..509 and centre (RightScreenBorder) u 512..901 v 228..511; roles from the pilot seat
             // (x -0.37, 0 m). The two MFDs touch in the texture: 2 px kept clear on each side. The four lower strips
@@ -583,6 +592,7 @@ namespace CnoEvil.Components
         private bool _turnedSlots;
         private bool _engaged;
         private float _nextTick;
+        private BootHandler _bootHandler;
 
         private float _appliedRenderScale = 1f;
         private float _vanillaScaleFactor = 1f;
@@ -642,6 +652,7 @@ namespace CnoEvil.Components
                 return;
             }
             _canvasScaler = _canvas.GetComponent<CanvasScaler>();
+            _bootHandler = tacScreen != null ? tacScreen.GetComponentInChildren<BootHandler>(true) : null;
 
             TextMeshProUGUI time = s_getTimeDisplay != null ? s_getTimeDisplay(tacScreen) : null;
             if (time != null) _font = time.font;
@@ -656,7 +667,14 @@ namespace CnoEvil.Components
             Build();
             _built = true;
             SubscribeLiveSettings(true);
-            SetEngaged(IsPresetActive());
+            // When BootHandler is present, defer initial engage to Update() so BootHandler.Start() runs first
+            // and hides bootObjects (CanvasGroup.alpha = 0) before PortalMFD touches them.
+            if (_bootHandler == null) SetEngaged(IsPresetActive());
+        }
+
+        private bool IsBooting()
+        {
+            return _bootHandler != null && s_getIsBooting != null && s_getIsBooting(_bootHandler);
         }
 
         #region Render scale
@@ -689,16 +707,26 @@ namespace CnoEvil.Components
             {
                 float maxWidth = Mathf.Min(MaxBoostedWidth, SystemInfo.maxTextureSize);
                 factor = Mathf.Max(1f, Mathf.Min(factor, maxWidth / _renderTexture.width));
-                if (CnoEvilPlugin.Log != null)
-                {
-                    CnoEvilPlugin.Log.LogInfo(string.Format("TacScreenPortalMFD: {0} smallest slot density {1:F2}: texture {2} x {3}.", PrefabName(), density,
-                        Mathf.RoundToInt(_renderTexture.width * factor), Mathf.RoundToInt(_renderTexture.height * factor)));
-                }
+            }
+            // Unity 6 URP RenderGraph (Vulkan): a RenderTexture wider or taller than the screen expands the global
+            // RTHandles.maxWidth / maxHeight high-water mark, causing VolumetricCloudFeature scale-relative RTHandles
+            // to mismatch the main camera RenderPass attachment dimensions. Clamp to the screen size.
+            if (Screen.width > 0 && Screen.height > 0)
+            {
+                float screenLimit = Mathf.Min((float)Screen.width / _renderTexture.width, (float)Screen.height / _renderTexture.height);
+                if (screenLimit < factor) factor = Mathf.Max(1f, screenLimit);
+            }
+            if (target > scale && CnoEvilPlugin.Log != null)
+            {
+                CnoEvilPlugin.Log.LogInfo(string.Format("TacScreenPortalMFD: {0} smallest slot density {1:F2}: texture {2} x {3}.", PrefabName(), density,
+                    Mathf.RoundToInt(_renderTexture.width * factor), Mathf.RoundToInt(_renderTexture.height * factor)));
             }
 
             RenderTextureDescriptor desc = _renderTexture.descriptor;
-            desc.width = Mathf.RoundToInt(_renderTexture.width * factor);
-            desc.height = Mathf.RoundToInt(_renderTexture.height * factor);
+            desc.width = Mathf.FloorToInt(_renderTexture.width * factor);
+            desc.height = Mathf.FloorToInt(_renderTexture.height * factor);
+            if (Screen.width > 0 && desc.width > Screen.width) desc.width = Screen.width;
+            if (Screen.height > 0 && desc.height > Screen.height) desc.height = Screen.height;
             desc.useMipMap = true;
             desc.autoGenerateMips = true;
             // A multisampled texture cannot have mipmaps
@@ -1961,9 +1989,13 @@ namespace CnoEvil.Components
             {
                 s_engagedScreens.Remove(_tacScreen);
                 SetPortalEngaged(this, false);
-                // Put the vanilla panels back before the cover goes inactive, so they never go inactive
+                // Put the vanilla panels back before the cover goes inactive, so they never go inactive.
+                // While BootHandler is booting, leave hidden panels at alpha 0 so BootScreen stays dark.
                 for (int i = 0; i < _moved.Count; i++) RestoreMove(_moved[i]);
-                for (int i = 0; i < _hidden.Count; i++) ShowPanel(_hidden[i]);
+                if (!IsBooting())
+                {
+                    for (int i = 0; i < _hidden.Count; i++) ShowPanel(_hidden[i]);
+                }
                 RestoreDialRemap();
                 _main.gameObject.SetActive(false);
             }
@@ -1975,8 +2007,16 @@ namespace CnoEvil.Components
             if (!_built) return;
             try
             {
-                SetEngaged(IsPresetActive() && _aircraft != null && !_aircraft.disabled);
+                SetEngaged(IsPresetActive() && _aircraft != null && !_aircraft.disabled && !IsBooting());
                 if (!_engaged) return;
+
+                // BootHandler.ActivateWithDelay fades CanvasGroup.alpha back to 1 on bootObjects after boot finishes;
+                // keep covered vanilla panels hidden while PortalMFD is engaged.
+                for (int i = 0; i < _hidden.Count; i++)
+                {
+                    CanvasGroup cg = _hidden[i].Group;
+                    if (cg != null && cg.alpha != 0f) cg.alpha = 0f;
+                }
 
                 if (_liveSettingsDirty)
                 {

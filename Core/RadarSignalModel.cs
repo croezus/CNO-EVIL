@@ -51,7 +51,7 @@ namespace CnoEvil.Core
             RadarSkinSignal s = new RadarSkinSignal();
 
             Vector3 targetPos = target.transform.position;
-            Vector3 targetVel = target.rb != null ? target.rb.velocity : Vector3.zero;
+            Vector3 targetVel = target.rb != null ? target.rb.linearVelocity : Vector3.zero;
 
             // Dynamic 3D aspect RCS & HERM
             PhysRadarTarget physTarget = PhysRadarTarget.Get(target);
@@ -143,7 +143,7 @@ namespace CnoEvil.Core
         public static DopplerResult EvaluateArhDoppler(Vector3 missilePos, Vector3 missileVel, Unit target, out float dynamicRcs, out float ecmIntensity)
         {
             Vector3 targetPos = target.transform.position;
-            Vector3 targetVel = target.rb != null ? target.rb.velocity : Vector3.zero;
+            Vector3 targetVel = target.rb != null ? target.rb.linearVelocity : Vector3.zero;
 
             // Aspect-dependent RCS & HERM
             PhysRadarTarget physTarget = PhysRadarTarget.Get(target);

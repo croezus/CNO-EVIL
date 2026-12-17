@@ -26,15 +26,27 @@ namespace CnoEvil.Components
 
         private static readonly Color ColorAmber = new Color(1.0f, 0.82f, 0.25f, 0.95f);
         private static readonly Color ColorRed = new Color(1.0f, 0.32f, 0.22f, 0.98f);
+        private static readonly int ColorPropertyId = Shader.PropertyToID("_Color");
 
-        private TextMeshProUGUI _source;
+        private static Mesh s_quadMesh;
+        private static Material s_quadMaterial;
+        private static MaterialPropertyBlock s_mpb;
+
+        private TMP_Text _source;
         private Aircraft _aircraft;
         private float _syncedFontSize = -1.0f;
+        private bool _isPhysical;
+        private Transform _rootTransform;
         private RectTransform _root;
         private Image _line;
         private Image _segment;
         private Image _tick;
         private Image _pip;
+        private MeshRenderer _lineMesh;
+        private MeshRenderer _segmentMesh;
+        private MeshRenderer _tickMesh;
+        private MeshRenderer _pipMesh;
+        private float _lineThickness3D = 0.002f;
         private bool _shown;
         private TMP_Text[] _columnTexts;
         private bool _layoutDirty;
@@ -47,19 +59,37 @@ namespace CnoEvil.Components
         private float _pipAlpha;
         private float _nextEvaluate;
 
-        public void Initialize(GIndicators app, TextMeshProUGUI gMaxLabel)
+        public void Initialize(MonoBehaviour app, TMP_Text gMaxLabel)
         {
-            if (_root != null || gMaxLabel == null) return;
+            if (_rootTransform != null || gMaxLabel == null) return;
             _source = gMaxLabel;
+            _isPhysical = !(gMaxLabel is TextMeshProUGUI);
 
-            GameObject rootObject = new GameObject("CnoEvil_SnrIndicator", typeof(RectTransform));
-            _root = (RectTransform)rootObject.transform;
-            _root.SetParent(gMaxLabel.transform.parent, false);
+            if (_isPhysical)
+            {
+                int hudLayer = gMaxLabel.gameObject.layer;
+                GameObject rootObject = new GameObject("CnoEvil_SnrIndicator");
+                rootObject.layer = hudLayer;
+                _rootTransform = rootObject.transform;
+                _rootTransform.SetParent(gMaxLabel.transform.parent, false);
 
-            _line = CreateImage("Line");
-            _segment = CreateImage("Segment");
-            _tick = CreateImage("Tick");
-            _pip = CreateImage("Pip");
+                _lineMesh = CreateQuad("Line", hudLayer);
+                _segmentMesh = CreateQuad("Segment", hudLayer);
+                _tickMesh = CreateQuad("Tick", hudLayer);
+                _pipMesh = CreateQuad("Pip", hudLayer);
+            }
+            else
+            {
+                GameObject rootObject = new GameObject("CnoEvil_SnrIndicator", typeof(RectTransform));
+                _root = (RectTransform)rootObject.transform;
+                _rootTransform = _root;
+                _root.SetParent(gMaxLabel.transform.parent, false);
+
+                _line = CreateImage("Line");
+                _segment = CreateImage("Segment");
+                _tick = CreateImage("Tick");
+                _pip = CreateImage("Pip");
+            }
 
             // The G text column: the static "G" label and the two readouts
             _columnTexts = app != null ? app.GetComponentsInChildren<TMP_Text>(true) : new TMP_Text[0];
@@ -80,6 +110,64 @@ namespace CnoEvil.Components
             Image image = go.AddComponent<Image>();
             image.raycastTarget = false;
             return image;
+        }
+
+        private MeshRenderer CreateQuad(string name, int layer)
+        {
+            EnsureQuadResources();
+            GameObject go = new GameObject(name);
+            go.layer = layer;
+            go.transform.SetParent(_rootTransform, false);
+            MeshFilter mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = s_quadMesh;
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = s_quadMaterial;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            mr.enabled = false;
+            return mr;
+        }
+
+        private static void EnsureQuadResources()
+        {
+            if (s_quadMesh == null)
+            {
+                Mesh mesh = new Mesh();
+                mesh.name = "CnoEvil_SnrQuad";
+                mesh.vertices = new Vector3[]
+                {
+                    new Vector3(-0.5f, -0.5f, 0.0f),
+                    new Vector3( 0.5f, -0.5f, 0.0f),
+                    new Vector3( 0.5f,  0.5f, 0.0f),
+                    new Vector3(-0.5f,  0.5f, 0.0f)
+                };
+                mesh.uv = new Vector2[]
+                {
+                    new Vector2(0.0f, 0.0f),
+                    new Vector2(1.0f, 0.0f),
+                    new Vector2(1.0f, 1.0f),
+                    new Vector2(0.0f, 1.0f)
+                };
+                mesh.triangles = new int[] { 0, 2, 1, 0, 3, 2 };
+                mesh.RecalculateBounds();
+                s_quadMesh = mesh;
+            }
+            if (s_quadMaterial == null)
+            {
+                Shader shader = Shader.Find("Sprites/Default");
+                if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
+                s_quadMaterial = new Material(shader);
+                s_quadMaterial.name = "CnoEvil_SnrMat";
+            }
+            if (s_mpb == null) s_mpb = new MaterialPropertyBlock();
+        }
+
+        private static void SetQuadColor(MeshRenderer renderer, Color color)
+        {
+            if (renderer == null) return;
+            if (s_mpb == null) s_mpb = new MaterialPropertyBlock();
+            s_mpb.SetColor(ColorPropertyId, color);
+            renderer.SetPropertyBlock(s_mpb);
         }
 
         public void SetAircraft(Aircraft aircraft)
@@ -113,10 +201,10 @@ namespace CnoEvil.Components
         /// </summary>
         private bool Layout()
         {
-            if (_root == null || _source == null) return false;
-            Transform parent = _root.parent;
-            float minX, maxX, minY, unusedMaxY;
-            if (parent == null || !TryGetTextBounds(_source, parent, out minX, out maxX, out minY, out unusedMaxY)) return false;
+            if (_rootTransform == null || _source == null) return false;
+            Transform parent = _rootTransform.parent;
+            float minX, maxX, minY, maxY;
+            if (parent == null || !TryGetTextBounds(_source, parent, out minX, out maxX, out minY, out maxY)) return false;
 
             for (int i = 0; i < _columnTexts.Length; i++)
             {
@@ -126,6 +214,28 @@ namespace CnoEvil.Components
                 if (!TryGetTextBounds(text, parent, out tMinX, out tMaxX, out tMinY, out tMaxY)) continue;
                 minX = Mathf.Min(minX, tMinX);
                 maxX = Mathf.Max(maxX, tMaxX);
+            }
+
+            if (_isPhysical)
+            {
+                float glyphH = Mathf.Max(0.001f, maxY - minY);
+                float unitH = glyphH / 0.7f;
+                _width = (maxX - minX) + 0.8f * unitH;
+                _lineThickness3D = Mathf.Max(0.0005f, 0.08f * unitH);
+                float tickW = Mathf.Max(0.0007f, 0.10f * unitH);
+                float pipW = Mathf.Max(0.0009f, 0.13f * unitH);
+
+                _rootTransform.localPosition = new Vector3(minX, minY - 0.9f * unitH, _source.transform.localPosition.z);
+                _rootTransform.localRotation = Quaternion.identity;
+                _rootTransform.localScale = Vector3.one;
+
+                _lineMesh.transform.localPosition = new Vector3(0.5f * _width, 0.0f, 0.0f);
+                _lineMesh.transform.localScale = new Vector3(_width, _lineThickness3D, 1.0f);
+                _tickMesh.transform.localPosition = new Vector3(0.5f * _width, 0.0f, -0.0001f);
+                _tickMesh.transform.localScale = new Vector3(tickW, 0.45f * unitH, 1.0f);
+                _pipMesh.transform.localScale = new Vector3(pipW, 0.60f * unitH, 1.0f);
+                _segmentMesh.transform.localScale = new Vector3(0.0f, _lineThickness3D, 1.0f);
+                return true;
             }
 
             float fontSize = Mathf.Max(8.0f, _source.fontSize);
@@ -164,7 +274,7 @@ namespace CnoEvil.Components
 
         private void Refresh(Aircraft aircraft)
         {
-            if (_root == null) return;
+            if (_rootTransform == null) return;
 
             bool show = CnoEvilConfig.IsModActive &&
                         CnoEvilConfig.EnableHUDSnrIndicator.Value &&
@@ -199,21 +309,41 @@ namespace CnoEvil.Components
 
             float half = 0.5f * _width;
             float pipX = half + _shownMargin / MarginRangeDb * half;
-            _pip.rectTransform.anchoredPosition = new Vector2(pipX, 0.0f);
 
             Color hud = _source.color;
             bool detected = _hasSignal && _shownMargin >= 0.0f;
             Color alert = _guidance ? ColorRed : ColorAmber;
-
-            _line.color = new Color(hud.r, hud.g, hud.b, hud.a * 0.5f);
-            _tick.color = detected ? alert : hud;
+            Color lineColor = new Color(hud.r, hud.g, hud.b, hud.a * 0.5f);
+            Color tickColor = detected ? alert : hud;
             Color pipColor = detected ? alert : hud;
             pipColor.a *= _pipAlpha;
+
+            if (_isPhysical)
+            {
+                _pipMesh.transform.localPosition = new Vector3(pipX, 0.0f, -0.0002f);
+                SetQuadColor(_lineMesh, lineColor);
+                SetQuadColor(_tickMesh, tickColor);
+                SetQuadColor(_pipMesh, pipColor);
+
+                bool segment = detected && pipX > half + 0.001f * _width;
+                if (_segmentMesh.enabled != segment) _segmentMesh.enabled = segment;
+                if (segment)
+                {
+                    _segmentMesh.transform.localScale = new Vector3(pipX - half, _lineThickness3D, 1.0f);
+                    _segmentMesh.transform.localPosition = new Vector3(0.5f * (half + pipX), 0.0f, -0.0001f);
+                    SetQuadColor(_segmentMesh, alert);
+                }
+                return;
+            }
+
+            _pip.rectTransform.anchoredPosition = new Vector2(pipX, 0.0f);
+            _line.color = lineColor;
+            _tick.color = tickColor;
             _pip.color = pipColor;
 
-            bool segment = detected && pipX > half + 0.5f;
-            if (_segment.enabled != segment) _segment.enabled = segment;
-            if (segment)
+            bool segment2D = detected && pipX > half + 0.5f;
+            if (_segment.enabled != segment2D) _segment.enabled = segment2D;
+            if (segment2D)
             {
                 _segment.rectTransform.sizeDelta = new Vector2(pipX - half, LineThickness);
                 _segment.rectTransform.anchoredPosition = new Vector2(0.5f * (half + pipX), 0.0f);
@@ -223,6 +353,23 @@ namespace CnoEvil.Components
 
         private void SetShown(bool show)
         {
+            if (_isPhysical)
+            {
+                if (show == _shown && _lineMesh != null && _lineMesh.enabled == show) return;
+                _shown = show;
+                if (_lineMesh != null) _lineMesh.enabled = show;
+                if (_tickMesh != null) _tickMesh.enabled = show;
+                if (_pipMesh != null) _pipMesh.enabled = show;
+                if (!show)
+                {
+                    if (_segmentMesh != null) _segmentMesh.enabled = false;
+                    _shownMargin = -MarginRangeDb;
+                    _pipAlpha = 0.0f;
+                    _hasSignal = false;
+                }
+                return;
+            }
+
             if (show == _shown && _line != null && _line.enabled == show) return;
             _shown = show;
             _line.enabled = show;
@@ -240,7 +387,7 @@ namespace CnoEvil.Components
 
         private void OnDestroy()
         {
-            if (_root != null) Destroy(_root.gameObject);
+            if (_rootTransform != null) Destroy(_rootTransform.gameObject);
         }
     }
 }

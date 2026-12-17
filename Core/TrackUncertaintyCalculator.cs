@@ -201,7 +201,7 @@ namespace CnoEvil.Core
             float near = Mathf.Max(far, Mathf.Clamp01(CnoEvilConfig.VisualContactNearQuality.Value));
             if (target == null || distanceMeters <= 0.0f) return far;
 
-            float speed = (target.rb != null) ? target.rb.velocity.magnitude : target.speed;
+            float speed = (target.rb != null) ? target.rb.linearVelocity.magnitude : target.speed;
             if (target is Building || speed < StationarySpeed) return near;
 
             float nearRange = Mathf.Max(0.0f, CnoEvilConfig.VisualContactNearRange_m.Value);

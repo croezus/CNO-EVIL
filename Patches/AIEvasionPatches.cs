@@ -66,7 +66,7 @@ namespace CnoEvil.Patches
                 evadeDestination = evadePoint.ToGlobalPosition();
 
                 // Vanilla tested the trigger with its own vector
-                bool fire = ___missileImpactTime < 8.0f && Vector3.Angle(evade, ___aircraft.rb.velocity) < 20.0f;
+                bool fire = ___missileImpactTime < 8.0f && Vector3.Angle(evade, ___aircraft.rb.linearVelocity) < 20.0f;
                 if (fire != ___aircraft.countermeasureTrigger && ___aircraft.countermeasureManager != null)
                 {
                     ___aircraft.Countermeasures(fire, ___aircraft.countermeasureManager.activeIndex);

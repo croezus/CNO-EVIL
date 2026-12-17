@@ -520,7 +520,7 @@ namespace CnoEvil.Components
             float heading = HeadingDeg(own.transform);
             bool imperial = PlayerSettings.unitSystem == PlayerSettings.UnitSystem.Imperial;
             float alt = own.transform.position.y - Datum.LocalSeaY;
-            Vector3 vel = own.rb != null ? own.rb.velocity : own.transform.forward * own.speed;
+            Vector3 vel = own.rb != null ? own.rb.linearVelocity : own.transform.forward * own.speed;
 
             SetText(_hdg, string.Format("{0:000}", Mathf.Round(heading) % 360f));
             SetText(_spdCaption, imperial ? "SPD KT" : "SPD KM/H");

@@ -484,7 +484,7 @@ namespace CnoEvil.Core
             {
                 try
                 {
-                    Radar[] foundRadars = UnityEngine.Object.FindObjectsOfType<Radar>();
+                    Radar[] foundRadars = UnityEngine.Object.FindObjectsByType<Radar>(FindObjectsSortMode.None);
                     if (foundRadars != null)
                     {
                         for (int i = 0; i < foundRadars.Length; i++)
@@ -504,7 +504,7 @@ namespace CnoEvil.Core
             {
                 try
                 {
-                    Unit[] foundUnits = UnityEngine.Object.FindObjectsOfType<Unit>();
+                    Unit[] foundUnits = UnityEngine.Object.FindObjectsByType<Unit>(FindObjectsSortMode.None);
                     if (foundUnits != null)
                     {
                         for (int i = 0; i < foundUnits.Length; i++)
@@ -673,7 +673,7 @@ namespace CnoEvil.Core
                     Unit heldTarget = held.TargetUnit;
                     if (held.SpotterUnit != null && ThreatClassification.IsTrackedThreat(heldTarget, visualHq))
                     {
-                        Vector3 targetVel = heldTarget.rb != null ? heldTarget.rb.velocity : Vector3.zero;
+                        Vector3 targetVel = heldTarget.rb != null ? heldTarget.rb.linearVelocity : Vector3.zero;
                         for (int ri = 0; ri < s_recipients.Count; ri++)
                         {
                             RelayRecipient rec = s_recipients[ri];
@@ -749,7 +749,7 @@ namespace CnoEvil.Core
                     RWRTriangulationProcessor.RecordRadarIllumination(attachedHq, detected, alliedRadar);
                     if (!relayFaction) continue;
 
-                    Vector3 targetVel = detected.rb != null ? detected.rb.velocity : Vector3.zero;
+                    Vector3 targetVel = detected.rb != null ? detected.rb.linearVelocity : Vector3.zero;
                     for (int ri = 0; ri < s_recipients.Count; ri++)
                     {
                         RelayRecipient rec = s_recipients[ri];

@@ -357,7 +357,7 @@ namespace CnoEvil.Core
                 Aircraft player = (CombatHUD.i != null) ? CombatHUD.i.aircraft : null;
                 FactionHQ hq = RWRTriangulationProcessor.GetPlayerFactionHQ();
                 EvilLog.Write(LogCat.Mark, "player {0}, speed {1:F0} m/s, faction {2}, mod active {3}", EvilLog.Name(player),
-                    (player != null && player.rb != null) ? player.rb.velocity.magnitude : 0.0f, FactionName(hq), CnoEvil.Config.CnoEvilConfig.IsModActive);
+                    (player != null && player.rb != null) ? player.rb.linearVelocity.magnitude : 0.0f, FactionName(hq), CnoEvil.Config.CnoEvilConfig.IsModActive);
 
                 List<Unit> targets = (CombatHUD.i != null && s_getTargetList != null) ? s_getTargetList(CombatHUD.i) : null;
                 if (targets != null)

@@ -4,6 +4,7 @@ using HarmonyLib;
 using UnityEngine;
 using TMPro;
 using NuclearOption.Networking;
+using NuclearOption.PhysicalHUD;
 using CnoEvil.Core;
 using CnoEvil.Config;
 
@@ -138,6 +139,100 @@ namespace CnoEvil.Patches
             catch (Exception ex)
             {
                 PatchErrorLog.Once("CombatHUD_ShowTargetInfo_Patch.Postfix", ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Physical 3D HUD unit markers (NuclearOption 0.35): counterpart to HUDUnitMarker_UpdatePosition_Patch.
+    /// - Sets drawState = 0 for a hostile tracked threat that fails IsHmdHiddenThreat (skips GPU rendering in
+    ///   FindMarkersJob and target selection in CombatHUD.TargetSelect). Selected markers stay.
+    /// - Tints MarkerInput.color by the player faction's tracking quality Q, preserving vanilla alpha.
+    /// </summary>
+    [HarmonyPatch(typeof(PhysicalHUDMarkerManager), "SetupMarkerForUnit")]
+    public static class PhysicalHUDMarkerManager_SetupMarkerForUnit_Patch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Unit unit, ref PhysicalHUDMarkerManager.MarkerInput __result)
+        {
+            try
+            {
+                if (!CnoEvilConfig.IsModActive) return;
+                if (__result.drawState == 0 || unit == null) return;
+
+                FactionHQ hq = CombatHUDPatches.GetPlayerHQ();
+                if (hq == null) return;
+
+                bool selected = __result.isSelected != 0;
+                if (!selected && UnitMapIcon_UpdateIcon_Patch.IsHmdHiddenThreat(hq, unit))
+                {
+                    __result.drawState = 0;
+                    return;
+                }
+
+                if (!CnoEvilConfig.EnableHUDMarkerQualityTint.Value) return;
+                if (selected || __result.isFlashing != 0) return;
+                if (!ThreatClassification.HasQualityTrack(unit, hq)) return;
+
+                // Read-only lookup
+                Dictionary<Unit, TriangulationTrack> tracks = RWRTriangulationProcessor.GetTrackDictionary(hq);
+                TriangulationTrack track;
+                if (tracks == null || !tracks.TryGetValue(unit, out track) || track == null) return;
+
+                float q = Mathf.Clamp01(track.TrackingQuality);
+                float a = __result.color.w;
+                Color lowColor = new Color(0.95f, 0.95f, 0.98f, a);
+                Color midColor = new Color(1.00f, 0.80f, 0.15f, a);
+                Color highColor = new Color(1.00f, 0.25f, 0.25f, a);
+                Color tinted = (q < 0.5f)
+                    ? Color.Lerp(lowColor, midColor, q * 2.0f)
+                    : Color.Lerp(midColor, highColor, (q - 0.5f) * 2.0f);
+                __result.color = new Vector4(tinted.r, tinted.g, tinted.b, a);
+            }
+            catch (Exception ex)
+            {
+                PatchErrorLog.Once("PhysicalHUDMarkerManager_SetupMarkerForUnit_Patch.Postfix", ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Physical 3D HMD selected target info (NuclearOption 0.35): counterpart to CombatHUD_ShowTargetInfo_Patch.
+    /// Applies TargetIdentification label and range degradation to PhysicalHMDCenter.targetInfo.
+    /// </summary>
+    [HarmonyPatch(typeof(PhysicalHMDCenter), "UpdateTargetInfo")]
+    public static class PhysicalHMDCenter_UpdateTargetInfo_Patch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Aircraft ___currentAircraft, Unit ___cachedTarget, TextMeshPro ___targetInfo)
+        {
+            try
+            {
+                if (!CnoEvilConfig.IsModActive) return;
+                if (!CnoEvilConfig.EnableHMDTargetIdentDegradation.Value) return;
+                if (___targetInfo == null || !___targetInfo.enabled || ___cachedTarget == null || ___currentAircraft == null) return;
+
+                Unit unit = ___cachedTarget;
+                FactionHQ hq = CombatHUDPatches.GetPlayerHQ();
+                IdentTier tier;
+                TriangulationTrack track;
+                if (!MapTargetInfo.TryGetTier(unit, hq, out tier, out track)) return;
+
+                GlobalPosition knownPos;
+                if (!hq.TryGetKnownPosition(unit, out knownPos)) return;
+                float dist = FastMath.Distance(knownPos, ___currentAircraft.GlobalPosition());
+
+                string text = string.Empty;
+                Aircraft aircraft = unit as Aircraft;
+                if (tier == IdentTier.High && aircraft != null && aircraft.pilots[0] != null && aircraft.Player != null)
+                {
+                    text = aircraft.Player.GetDisplayName(PlayerNameContext.Other) + "\n";
+                }
+                ___targetInfo.text = text + MapTargetInfo.Label(unit, tier, track) + "\n\n\n" + TargetIdentification.FormatRange(dist, tier);
+            }
+            catch (Exception ex)
+            {
+                PatchErrorLog.Once("PhysicalHMDCenter_UpdateTargetInfo_Patch.Postfix", ex);
             }
         }
     }

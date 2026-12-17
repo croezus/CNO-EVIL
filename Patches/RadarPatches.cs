@@ -137,7 +137,7 @@ namespace CnoEvil.Patches
             }
 
             Vector3 targetPos = targetUnit.transform.position;
-            Vector3 targetVel = targetUnit.rb != null ? targetUnit.rb.velocity : Vector3.zero;
+            Vector3 targetVel = targetUnit.rb != null ? targetUnit.rb.linearVelocity : Vector3.zero;
             Unit radarUnit = __instance.GetAttachedUnit();
             bool debugActive = CnoEvilConfig.RadarTelemetryWanted;
             bool logScan = EvilLog.On(LogCat.Radar);

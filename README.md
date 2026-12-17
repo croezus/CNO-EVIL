@@ -55,13 +55,19 @@ You can change each key in the config file, in sections `01. General`, `02. Debu
 
 ## Build
 
-Requirements: .NET Framework 4.8, C# 5, the MSBuild of .NET Framework (`Framework64\v4.0.30319`), and the game with BepInEx installed.
+Requirements: the .NET SDK 8 or later, and the game with BepInEx installed. The project targets .NET Framework 4.8 and compiles against the base class library of the game, so no .NET Framework targeting pack is needed. If the game is not in the default folder, add `-p:GameDir=<game folder>`.
 
 ```powershell
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe" CnoEvil.csproj /p:Configuration=Release
+dotnet build CnoEvil.csproj -c Release
 ```
 
 The build copies `CNOEVIL.dll` to `BepInEx\plugins\CNO-EVIL` in the game folder.
+
+Unit tests of the physics (radar equation, burn-through, CEP and track quality):
+
+```powershell
+dotnet test Tests\CnoEvil.Tests.csproj
+```
 
 ## Patreon
 

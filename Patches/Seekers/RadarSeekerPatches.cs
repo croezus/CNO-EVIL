@@ -125,13 +125,17 @@ namespace CnoEvil.Patches
             float ___jamTolerance,
             float ___maxTrackingAngle,
             float ___minReacquireRange,
-            RadarParams ___radarParameters)
+            RadarParams ___radarParameters,
+            bool __runOriginal)
         {
             // A/B Toggle: If mod is disabled, run original vanilla calculation!
             if (!CnoEvilConfig.IsModActive)
             {
                 return true;
             }
+
+            // Another mod skipped the original before this prefix: keep its result
+            if (!__runOriginal) return false;
 
             try
             {
@@ -161,9 +165,9 @@ namespace CnoEvil.Patches
                 }
 
                 Vector3 missilePos = missile.transform.position;
-                Vector3 missileVel = missile.rb != null ? missile.rb.velocity : Vector3.zero;
+                Vector3 missileVel = missile.rb != null ? missile.rb.linearVelocity : Vector3.zero;
                 Vector3 targetPos = target.transform.position;
-                Vector3 targetVel = target.rb != null ? target.rb.velocity : Vector3.zero;
+                Vector3 targetVel = target.rb != null ? target.rb.linearVelocity : Vector3.zero;
 
                 float dist = Vector3.Distance(missilePos, targetPos);
                 ___targetDist = dist;
@@ -409,13 +413,17 @@ namespace CnoEvil.Patches
             ref bool ___isJammed,
             float ___jamTolerance,
             float ___seekerAngle,
-            RadarParams ___radarParams)
+            RadarParams ___radarParams,
+            bool __runOriginal)
         {
             // A/B Toggle: If mod is disabled, run original vanilla calculation!
             if (!CnoEvilConfig.IsModActive)
             {
                 return true;
             }
+
+            // Another mod skipped the original before this prefix: keep its result
+            if (!__runOriginal) return false;
 
             try
             {
@@ -556,7 +564,7 @@ namespace CnoEvil.Patches
             }
 
             // Check look-down clutter notch relative to illuminator
-            Vector3 targetVel = targetUnit.rb != null ? targetUnit.rb.velocity : Vector3.zero;
+            Vector3 targetVel = targetUnit.rb != null ? targetUnit.rb.linearVelocity : Vector3.zero;
             Vector3 illumVel = illuminator.GetVelocity();
             float notchThreshold = CnoEvilConfig.EffectiveNotchThreshold;
 
@@ -690,7 +698,7 @@ namespace CnoEvil.Patches
             // range cell and beam. Same bistatic equation as the echo with sigma_c in place of sigma; the patch is farther
             // from the seeker (R_g >= r2). The notch comes from the illuminator (approximation); the sidelobe clutter
             // band belongs to the receiver, so it uses the missile speed and the closing speed along the seeker line of sight.
-            Vector3 missileVel = (missile.rb != null) ? missile.rb.velocity : Vector3.zero;
+            Vector3 missileVel = (missile.rb != null) ? missile.rb.linearVelocity : Vector3.zero;
             doppler.PlatformSpeed = missileVel.magnitude;
             doppler.RelativeRadialVelocity = -Vector3.Dot(targetVel - missileVel, seekerLos / Mathf.Max(1.0f, seekerDist));
             float seekerHorizDist = Mathf.Sqrt(seekerLos.x * seekerLos.x + seekerLos.z * seekerLos.z);

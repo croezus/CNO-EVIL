@@ -259,7 +259,7 @@ namespace CnoEvil.Core
             t.fontSize = fontSize;
             t.color = color;
             t.alignment = align;
-            t.enableWordWrapping = false;
+            t.textWrappingMode = TextWrappingModes.NoWrap;
             t.overflowMode = TextOverflowModes.Overflow;
             t.raycastTarget = false;
             return t;

@@ -276,7 +276,7 @@ namespace CnoEvil.Patches
             if (track.IsActivelyDetected)
             {
                 basePos = target.transform.position;
-                velocity = (target.rb != null) ? target.rb.velocity : Vector3.zero;
+                velocity = (target.rb != null) ? target.rb.linearVelocity : Vector3.zero;
                 // The datalink brings the track now: the drawn miss takes the CEP of the track now (ADR-44)
                 if (!HasSeekerAcquired(missile))
                 {

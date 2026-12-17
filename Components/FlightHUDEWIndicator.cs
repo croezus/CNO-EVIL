@@ -261,7 +261,7 @@ namespace CnoEvil.Components
             if (priorityThreat != null && priorityThreat.EmitterUnit != null)
             {
                 Vector3 ownPos = _aircraft.transform.position;
-                Vector3 ownVel = _aircraft.rb != null ? _aircraft.rb.velocity : Vector3.zero;
+                Vector3 ownVel = _aircraft.rb != null ? _aircraft.rb.linearVelocity : Vector3.zero;
                 // The RWR measures bearing only. Range comes from the faction estimate or the datalink relay;
                 // without it the range is unknown and the range-dependent cues stay off.
                 Vector3 knownEmitterPos;

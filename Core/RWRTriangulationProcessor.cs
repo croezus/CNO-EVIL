@@ -339,7 +339,7 @@ namespace CnoEvil.Core
             List<AlliedBearingObservation> list;
             if (!obsDict.TryGetValue(emitter, out list) || list == null || list.Count < 2) return false;
 
-            float emitterSpeed = (emitter.rb != null) ? emitter.rb.velocity.magnitude : 0.0f;
+            float emitterSpeed = (emitter.rb != null) ? emitter.rb.linearVelocity.magnitude : 0.0f;
             bool found = false;
             Unit bestA = null, bestB = null;
 
@@ -1061,7 +1061,7 @@ namespace CnoEvil.Core
             track.LastKnownTime = now;
             track.LastKnownQuality = track.TrackingQuality;
             track.LastKnownFromFix = false;
-            track.LastPreciseVelocity = (emitter.rb != null) ? emitter.rb.velocity : Vector3.zero;
+            track.LastPreciseVelocity = (emitter.rb != null) ? emitter.rb.linearVelocity : Vector3.zero;
             track.LastPreciseVelocityTime = now;
         }
 
@@ -1079,7 +1079,7 @@ namespace CnoEvil.Core
             if (track == null || target == null) return Vector3.zero;
             if (track.HasRecentPreciseContact)
             {
-                return (target.rb != null) ? target.rb.velocity : Vector3.zero;
+                return (target.rb != null) ? target.rb.linearVelocity : Vector3.zero;
             }
             // The track exists, so it is not forgotten (IsTrackForgotten)
             if (track.LastPreciseVelocityTime != 0.0f)
@@ -1454,7 +1454,7 @@ namespace CnoEvil.Core
 
                     Vector3 fix;
                     float sigmaPos, meanRange;
-                    float emitterSpeed = (emitter.rb != null) ? emitter.rb.velocity.magnitude : 0.0f;
+                    float emitterSpeed = (emitter.rb != null) ? emitter.rb.linearVelocity.magnitude : 0.0f;
                     if (TrySolveOwnFix(track, playerAircraft, emitterSpeed, trueDist, now, out fix, out sigmaPos, out meanRange))
                     {
                         bestFix = fix; bestSigma = sigmaPos; bestRange = meanRange;
@@ -1524,7 +1524,7 @@ namespace CnoEvil.Core
         /// </summary>
         private static void RefreshMotionState(TriangulationTrack track, Unit target)
         {
-            track.LastKnownVelocity = (target.rb != null) ? target.rb.velocity : Vector3.zero;
+            track.LastKnownVelocity = (target.rb != null) ? target.rb.linearVelocity : Vector3.zero;
             track.TriangulatedWorldPos = target.transform.position;
         }
 

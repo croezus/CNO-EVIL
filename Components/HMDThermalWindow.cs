@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 using TMPro;
+using NuclearOption.Effects.VolumetricClouds;
 using CnoEvil.Core;
 using CnoEvil.Config;
 
@@ -303,6 +304,9 @@ namespace CnoEvil.Components
             // Own copy of the vanilla target camera rig: same layers, renderer and IR volume as the TacScreen camera
             _rigObject = Instantiate(prefab);
             _rigObject.name = "CnoEvil_HMDThermalCam";
+            // Remove VolumetricCloudCamera (0.35) immediately so VolumetricCloudFeature does not run on our cropped off-axis frustum
+            VolumetricCloudCamera[] cloudCams = _rigObject.GetComponentsInChildren<VolumetricCloudCamera>(true);
+            for (int i = 0; i < cloudCams.Length; i++) DestroyImmediate(cloudCams[i]);
             Camera[] cams = _rigObject.GetComponentsInChildren<Camera>(true);
             if (cams.Length == 0)
             {

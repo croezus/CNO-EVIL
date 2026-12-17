@@ -57,7 +57,7 @@ namespace CnoEvil.Core
             }
             s.Spotter = spotter;
             s.Position = missile.transform.position;
-            s.Velocity = missile.rb != null ? missile.rb.velocity : Vector3.zero;
+            s.Velocity = missile.rb != null ? missile.rb.linearVelocity : Vector3.zero;
             s.Time = now;
         }
 
