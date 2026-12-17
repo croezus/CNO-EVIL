@@ -304,10 +304,12 @@ namespace CnoEvil.Core
             public bool HasRepairer;
         }
 
-        // Turret.TargetAcquisitionMode.searchForRadar. The enum is a private nested type
+        // Turret.TargetAcquisitionMode.searchForRadar and FireControl.TargetAcquisitionMode.searchForRadar (private nested enums)
         private const int SearchForRadarMode = 2;
+        private const int FcSearchForRadarMode = 2;
         private static readonly Func<Turret, float> f_turretMaxRange = FastReflection.CreateFieldGetter<Turret, float>("maxRange");
         private static readonly FieldInfo s_turretMode = typeof(Turret).GetField("targetAcquisitionMode", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo s_fcMode = typeof(FireControl).GetField("targetAcquisitionMode", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         private static readonly Dictionary<UnitDefinition, GameObjectHolder> s_prefabs = new Dictionary<UnitDefinition, GameObjectHolder>();
 
         private static GameObjectHolder PrefabOf(Member member)
@@ -324,7 +326,17 @@ namespace CnoEvil.Core
             if (definition.unitPrefab != null)
             {
                 holder.Turrets = definition.unitPrefab.GetComponentsInChildren<Turret>(true);
-                holder.HasFireControl = definition.unitPrefab.GetComponentInChildren<FireControl>(true) != null;
+                // Only a FireControl in searchForRadar mode (2) forms a radar SAM link; strategicStrike (4, e.g. HLT-TBM)
+                // and datalink (3) do not link to a radar
+                FireControl[] fireControls = definition.unitPrefab.GetComponentsInChildren<FireControl>(true);
+                for (int i = 0; i < fireControls.Length && s_fcMode != null; i++)
+                {
+                    if (Convert.ToInt32(s_fcMode.GetValue(fireControls[i])) == FcSearchForRadarMode)
+                    {
+                        holder.HasFireControl = true;
+                        break;
+                    }
+                }
                 holder.HasRadar = definition.unitPrefab.GetComponentInChildren<Radar>(true) != null;
                 holder.HasRepairer = definition.unitPrefab.GetComponentInChildren<Repairer>(true) != null;
                 for (int i = 0; i < holder.Turrets.Length && s_turretMode != null; i++)

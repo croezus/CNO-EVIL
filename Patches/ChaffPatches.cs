@@ -237,13 +237,13 @@ namespace CnoEvil.Patches
     public static class Aircraft_Countermeasures_Patch
     {
         [HarmonyPrefix]
-        public static bool Prefix(Aircraft __instance, ref byte index)
+        public static bool Prefix(Aircraft __instance, ref byte? index)
         {
             try
             {
                 if (CountermeasureProgram.BlocksCall(__instance)) return false;
-                if (index == 255) return true;
-                if (CountermeasureManager_NextCountermeasure_Patch.Blocked(__instance.countermeasureManager, index)) index = 0;
+                if (!index.HasValue || index.Value == 255) return true;
+                if (CountermeasureManager_NextCountermeasure_Patch.Blocked(__instance.countermeasureManager, index.Value)) index = 0;
             }
             catch (Exception ex)
             {

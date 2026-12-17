@@ -109,13 +109,15 @@ namespace CnoEvil.Core
             return CanDrive(vehicle, out pathfinder);
         }
 
-        // An AI ground vehicle that vanilla lets move and that has no player command
+        // An AI ground vehicle that vanilla lets move and that has no player command or player Hold order
         private static bool CanDrive(GroundVehicle vehicle, out PathfindingAgent pathfinder)
         {
             pathfinder = null;
             if (vehicle == null || vehicle.disabled || vehicle.UnitCommand == null) return false;
             if (f_mobile == null || f_pathfinder == null || !f_mobile(vehicle)) return false;
+            if (vehicle.GetHoldOrderedByPlayer()) return false;
             if (f_commanded != null && f_commanded(vehicle)) return false;
+            if (vehicle.GetComponent<MobileArtilleryAI>() != null || vehicle.GetComponent<RearmVehicleAI>() != null) return false;
             pathfinder = f_pathfinder(vehicle);
             return pathfinder != null && !pathfinder.IsOnBridge();
         }
@@ -243,10 +245,16 @@ namespace CnoEvil.Core
         private static bool Step(State st, float now)
         {
             GroundVehicle vehicle = st.Vehicle;
+            if (vehicle.GetHoldOrderedByPlayer())
+            {
+                // A player ordered Hold during relocation: keep the player's Hold state untouched
+                Finish(st, now, "player hold");
+                return true;
+            }
             if (f_commanded != null && f_commanded(vehicle))
             {
-                // A player took the unit: the player's command stays
-                vehicle.SetHoldPosition(st.OldHoldPosition);
+                // A player gave a move command: never restore OldHoldPosition = true (it calls StopImmediately)
+                if (vehicle.GetHoldPosition()) vehicle.SetHoldPosition(false);
                 Finish(st, now, "player command");
                 return true;
             }
@@ -409,6 +417,12 @@ namespace CnoEvil.Core
                 if (st.Vehicle == null || st.Phase != Phase.Driving) continue;
                 try
                 {
+                    if (st.Vehicle.GetHoldOrderedByPlayer()) continue;
+                    if (f_commanded != null && f_commanded(st.Vehicle))
+                    {
+                        if (st.Vehicle.GetHoldPosition()) st.Vehicle.SetHoldPosition(false);
+                        continue;
+                    }
                     st.Vehicle.StopImmediately();
                     st.Vehicle.SetHoldPosition(st.OldHoldPosition);
                 }

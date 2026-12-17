@@ -303,6 +303,82 @@ namespace CnoEvil.Patches
     }
 
     /// <summary>
+    /// Shared doctrine gate for FireControl target evaluation (SAM turret distribution and strategic/salvo planning).
+    /// Replaces CombatAI.AnalyzeTarget calls inside FireControl so targets failing AIDoctrine.MeetsLaunchDoctrine
+    /// score 0 and are skipped before turrets hold them or strategic launchers deploy.
+    /// </summary>
+    internal static class FireControlDoctrineHelper
+    {
+        public static IEnumerable<CodeInstruction> ReplaceAnalyzeTarget(IEnumerable<CodeInstruction> instructions, string patchName)
+        {
+            return PerceivedMissileTarget.Replace(
+                instructions,
+                AccessTools.Method(typeof(CombatAI), "AnalyzeTarget"),
+                AccessTools.Method(typeof(FireControlDoctrineHelper), "AnalyzeTarget"),
+                patchName + ": CombatAI.AnalyzeTarget call not found, vanilla evaluation kept");
+        }
+
+        public static OpportunityThreat AnalyzeTarget(
+            WeaponStation weaponStation,
+            Unit analyzer,
+            TrackingInfo trackingInfo,
+            out bool waitingForAlliedAttacks,
+            float armorTierOptimism,
+            float targetDistance,
+            float maxRangeMultiplier)
+        {
+            try
+            {
+                Unit target;
+                if (AIDoctrine.AppliesTo(analyzer) &&
+                    weaponStation != null &&
+                    weaponStation.WeaponInfo != null &&
+                    trackingInfo != null &&
+                    trackingInfo.TryGetUnit(out target) &&
+                    !AIDoctrine.MeetsLaunchDoctrine(analyzer.NetworkHQ, analyzer, target, weaponStation.WeaponInfo))
+                {
+                    waitingForAlliedAttacks = false;
+                    return new OpportunityThreat(0.0f, 0.0f);
+                }
+            }
+            catch (Exception ex)
+            {
+                PatchErrorLog.Once("FireControlDoctrineHelper.AnalyzeTarget", ex);
+            }
+            return CombatAI.AnalyzeTarget(weaponStation, analyzer, trackingInfo, out waitingForAlliedAttacks,
+                armorTierOptimism, targetDistance, maxRangeMultiplier);
+        }
+    }
+
+    /// <summary>
+    /// FireControl turret assignment: skip targets that fail AIDoctrine so radar-linked SAM batteries do not hold
+    /// blocked targets on turrets instead of switching to engageable ones.
+    /// </summary>
+    [HarmonyPatch(typeof(FireControl), "DistributeTurretTargets")]
+    public static class FireControl_DistributeTurretTargets_Patch
+    {
+        [HarmonyTranspiler]
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return FireControlDoctrineHelper.ReplaceAnalyzeTarget(instructions, "FireControl_DistributeTurretTargets_Patch");
+        }
+    }
+
+    /// <summary>
+    /// FireControl strategic/salvo assessment (ships, HLT-TBM): skip targets that fail AIDoctrine before PlanSalvo
+    /// deploys launchers and queues shots that WeaponStation_Fire_Patch would block.
+    /// </summary>
+    [HarmonyPatch(typeof(FireControl), "HQTargetAssessment")]
+    public static class FireControl_HQTargetAssessment_Patch
+    {
+        [HarmonyTranspiler]
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return FireControlDoctrineHelper.ReplaceAnalyzeTarget(instructions, "FireControl_HQTargetAssessment_Patch");
+        }
+    }
+
+    /// <summary>
     /// Transpiler helpers: air defense reads the perceived target of a missile (MissileThreatInference)
     /// instead of Missile.target / Missile.targetID. The stack shape stays the same (Missile -> Unit / PersistentID).
     /// </summary>
