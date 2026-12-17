@@ -149,4 +149,61 @@ namespace CnoEvil.Patches
             }
         }
     }
+
+    /// <summary>
+    /// Vanilla BallisticMissileGuidance.SetTrajectory refreshes knownPos and knownVel every 0.5 s from vanilla
+    /// FactionHQ truth while IsTargetBeingTracked is true, overwriting the launch datum and dispersion of mod-guided
+    /// targets (e.g. ships, SAMs, radars engaged by Piledriver / HLT-TBM). On each 0.5 s update tick, supply the
+    /// faction datalink state (or freeze the datum with zero velocity when lost) and temporarily hide targetUnit from
+    /// the vanilla overwrite block; the finalizer restores targetUnit.
+    /// </summary>
+    [HarmonyPatch(typeof(BallisticMissileGuidance), "SetTrajectory")]
+    public static class BallisticMissileGuidance_SetTrajectory_Patch
+    {
+        [HarmonyPrefix]
+        public static void Prefix(
+            BallisticMissileGuidance __instance,
+            Missile ___missile,
+            float ___lastTargetUpdate,
+            float ___maxTargetSpeed,
+            ref Unit ___targetUnit,
+            ref GlobalPosition ___knownPos,
+            ref Vector3 ___knownVel,
+            out Unit __state)
+        {
+            __state = null;
+            try
+            {
+                if (!SeekerDispersionHelper.ShouldRun(__instance, ___missile)) return;
+                if (___targetUnit == null || ___targetUnit.disabled) return;
+                if (!SeekerDispersionHelper.IsModGuided(___missile, ___targetUnit)) return;
+                if (Time.timeSinceLevelLoad - ___lastTargetUpdate < 0.5f) return;
+
+                GlobalPosition known;
+                Vector3 vel;
+                if (SeekerDispersionHelper.TryGetDatalinkTargetState(___missile, ___targetUnit, out known, out vel))
+                {
+                    ___knownPos = known;
+                    ___knownVel = Vector3.ClampMagnitude(vel, ___maxTargetSpeed);
+                }
+                else
+                {
+                    ___knownVel = Vector3.zero;
+                }
+
+                __state = ___targetUnit;
+                ___targetUnit = null;
+            }
+            catch (Exception ex)
+            {
+                PatchErrorLog.Once("BallisticMissileGuidance_SetTrajectory_Patch", ex);
+            }
+        }
+
+        [HarmonyFinalizer]
+        public static void Finalizer(ref Unit ___targetUnit, Unit __state)
+        {
+            if (__state != null) ___targetUnit = __state;
+        }
+    }
 }

@@ -110,7 +110,7 @@ namespace CnoEvil.Config
             MissileEnforceSelfDestructWatchdog = Bind(c, SectionGuidance, "MissileEnforceSelfDestructWatchdog", true,
                 "Detonate armed missiles that left the battlefield: farther than MissileMaxBattlefieldRadius_km from the map center, " +
                 "below -150 m or above 60 km. Missiles younger than 10 s and ballistic missiles are exempt. All other fuzing is vanilla.");
-            MissileMaxBattlefieldRadius_km = Bind(c, SectionGuidance, "MissileMaxBattlefieldRadius_km", 120.0f,
+            MissileMaxBattlefieldRadius_km = Bind(c, SectionGuidance, "MissileMaxBattlefieldRadius_km", 160.0f,
                 "Missiles farther than this from the map center (km) self-destruct. 0 = no radius limit (the altitude limits stay).");
         }
 
