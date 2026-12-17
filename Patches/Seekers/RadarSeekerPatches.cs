@@ -873,6 +873,7 @@ namespace CnoEvil.Patches
             Missile ___missile,
             bool ___radarLockEstablished,
             float ___lastDatalinkTrackAttempt,
+            float ___maxDatalinkAngle,
             ref GlobalPosition ___knownPos,
             ref Vector3 ___knownVel,
             GlobalPosition __state)
@@ -888,7 +889,14 @@ namespace CnoEvil.Patches
                 // Vanilla runs the update once per second; between updates nothing changes
                 if (___lastDatalinkTrackAttempt != Time.timeSinceLevelLoad) return;
 
+                Vector3 prevVel = ___knownVel;
                 SeekerDispersionHelper.CorrectDatum(___missile, ___targetUnit, ref ___knownPos, ref ___knownVel, __state, false);
+                if (___maxDatalinkAngle > 0.0f && ___missile != null &&
+                    Vector3.Angle(___missile.transform.forward, ___knownPos.ToLocalPosition() - ___missile.transform.position) > ___maxDatalinkAngle)
+                {
+                    ___knownPos = __state;
+                    ___knownVel = prevVel;
+                }
             }
             catch (Exception ex)
             {
@@ -1036,6 +1044,7 @@ namespace CnoEvil.Patches
             try
             {
                 if (!SeekerDispersionHelper.ShouldRun(__instance, ___missile)) return;
+                SeekerDispersionHelper.MarkSeekerAcquired(___missile);
 
                 Vector3 cloudPos;
                 Vector3 cloudVel;
@@ -1082,7 +1091,8 @@ namespace CnoEvil.Patches
             SARHSeeker __instance,
             Unit ___targetUnit,
             Missile ___missile,
-            Transform ___targetTransform,
+            float ___seekerAngle,
+            ref Transform ___targetTransform,
             ref GlobalPosition ___knownPos,
             ref Vector3 ___knownVel,
             GlobalPosition __state)
@@ -1093,7 +1103,39 @@ namespace CnoEvil.Patches
                 // Vanilla dropped the target (lockPersistence over): nothing to guide to
                 if (___targetTransform == null || ___targetUnit == null) return;
 
+                if (___seekerAngle > 0.0f)
+                {
+                    Transform mTf = ___missile.transform;
+                    float targetAngle = Vector3.Angle(mTf.forward, ___targetUnit.transform.position - mTf.position);
+                    if (targetAngle > ___seekerAngle)
+                    {
+                        // After the seeker has acquired once, a target outside the gimbal cone means the missile
+                        // overshot (e.g. during jamming): drop the target and fly straight so stopping jamming never
+                        // pulls the missile 180 deg back (Issue #15, ADR-72). VLS vertical launches before first lock
+                        // keep midcourse pitch-over guidance during the first 4 seconds.
+                        if (SeekerDispersionHelper.HasSeekerAcquired(___missile))
+                        {
+                            ___targetTransform = null;
+                            ___missile.SetTarget(null);
+                            ___knownPos = (mTf.position + mTf.forward * 5000.0f).ToGlobalPosition();
+                            ___knownVel = Vector3.zero;
+                            return;
+                        }
+                        if (___missile.timeSinceSpawn >= 4.0f)
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                Vector3 prevVel = ___knownVel;
                 SeekerDispersionHelper.CorrectDatum(___missile, ___targetUnit, ref ___knownPos, ref ___knownVel, __state, false);
+                if (___seekerAngle > 0.0f && ___missile.timeSinceSpawn >= 4.0f &&
+                    Vector3.Angle(___missile.transform.forward, ___knownPos.ToLocalPosition() - ___missile.transform.position) > ___seekerAngle)
+                {
+                    ___knownPos = __state;
+                    ___knownVel = prevVel;
+                }
             }
             catch (Exception ex)
             {
