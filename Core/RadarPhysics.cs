@@ -249,6 +249,11 @@ namespace CnoEvil.Core
             {
                 template = RadarTemplate.HeavySBand;
             }
+            else if (radar != null && ColdWarCompat.IsCwnpOsaRadar(radar))
+            {
+                // CWNP OsaDirector (Pop Group) is a 10 km X-band point-defense tracker mounted on DDG-typed cruisers.
+                template = RadarTemplate.TacticalXBand;
+            }
             referenceRange = 0.0f;
             if (radar != null && !(attachedUnit is Missile))
             {

@@ -131,18 +131,46 @@ namespace CnoEvil.Patches
                 if (__originalMethod.Name == TrackCurrentTargetName)
                 {
                     if (!hold) designated = ArmActivationGate.GetDesignatedRadar(__instance);
-                    if (___targetedRadar == null && designated != null && designated.activated)
+                    if (___targetedRadar == null && designated != null)
                     {
-                        ___targetedRadar = designated;
+                        if (designated.activated)
+                        {
+                            ___targetedRadar = designated;
+                        }
+                        else
+                        {
+                            // Multi-radar ship (e.g. CWNP Atlant/Orlan): if the primary radar is down or silent
+                            // while another radar on the same ship still emits, allow reacquiring it.
+                            Ship ship = designated.GetAttachedUnit() as Ship;
+                            if (ship != null && !ship.disabled)
+                            {
+                                Radar[] shipRadars = ColdWarCompat.GetShipRadars(ship);
+                                if (shipRadars != null)
+                                {
+                                    for (int i = 0; i < shipRadars.Length; i++)
+                                    {
+                                        if (shipRadars[i] != null && shipRadars[i].activated && shipRadars[i].IsOperational())
+                                        {
+                                            ___targetedRadar = shipRadars[i];
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     return true;
                 }
 
                 if (hold && ___recentReturns != null)
                 {
+                    Ship designatedShip = (designated != null) ? (designated.GetAttachedUnit() as Ship) : null;
                     for (int i = ___recentReturns.Count - 1; i >= 0; i--)
                     {
-                        if ((object)___recentReturns[i] != (object)designated) ___recentReturns.RemoveAt(i);
+                        Radar candidate = ___recentReturns[i];
+                        if ((object)candidate == (object)designated) continue;
+                        if (designatedShip != null && candidate != null && candidate.GetAttachedUnit() == designatedShip) continue;
+                        ___recentReturns.RemoveAt(i);
                     }
                 }
                 return true;

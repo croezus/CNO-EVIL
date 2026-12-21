@@ -139,16 +139,22 @@ namespace CnoEvil.Core
                 {
                     Unit u = units[i];
                     if (u == null || u.disabled || u is Missile) continue;
-                    Radar radar = u.radar as Radar;
-                    if (radar == null || !s_seen.Add(radar)) continue;
-                    Unit owner = radar.GetAttachedUnit();
-                    if (owner == null) owner = u;
-                    if (IsHumanControlled(owner)) continue;
+                    if (ColdWarCompat.IsCwspNonScanningRadar(u)) continue;
 
-                    State state;
-                    s_states.TryGetValue(radar, out state);
-                    if (state == null && !armInFlight) continue;
-                    Evaluate(radar, owner, state, now);
+                    Ship ship = u as Ship;
+                    if (ship != null)
+                    {
+                        Radar[] shipRadars = ColdWarCompat.GetShipRadars(ship);
+                        if (shipRadars != null && shipRadars.Length > 0)
+                        {
+                            for (int ri = 0; ri < shipRadars.Length; ri++)
+                            {
+                                EvaluateUnitRadar(shipRadars[ri], u, armInFlight, now);
+                            }
+                            continue;
+                        }
+                    }
+                    EvaluateUnitRadar(u.radar as Radar, u, armInFlight, now);
                 }
                 RebuildSilencedList();
             }
@@ -156,6 +162,19 @@ namespace CnoEvil.Core
             {
                 PatchErrorLog.Once("RadarEmcon.Update", ex);
             }
+        }
+
+        private static void EvaluateUnitRadar(Radar radar, Unit u, bool armInFlight, float now)
+        {
+            if (radar == null || !s_seen.Add(radar)) return;
+            Unit owner = radar.GetAttachedUnit();
+            if (owner == null) owner = u;
+            if (IsHumanControlled(owner)) return;
+
+            State state;
+            s_states.TryGetValue(radar, out state);
+            if (state == null && !armInFlight) return;
+            Evaluate(radar, owner, state, now);
         }
 
         private static void Evaluate(Radar radar, Unit owner, State state, float now)
@@ -537,7 +556,10 @@ namespace CnoEvil.Core
             foreach (KeyValuePair<Radar, State> kv in s_states)
             {
                 State st = kv.Value;
-                if (st.Off && st.Aircraft == null && st.Unit != null) s_silencedUnits.Add(st.Unit);
+                if (st.Off && st.Aircraft == null && st.Unit != null && !s_silencedUnits.Contains(st.Unit))
+                {
+                    s_silencedUnits.Add(st.Unit);
+                }
             }
         }
 

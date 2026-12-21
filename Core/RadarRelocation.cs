@@ -304,14 +304,25 @@ namespace CnoEvil.Core
             float sensorHeight = scan != null ? Mathf.Max(MinSensorHeight, scan.position.y - origin.y) : MinSensorHeight;
 
             s_launchers.Clear();
+            string vehicleKey = vehicle.definition != null ? vehicle.definition.jsonKey : null;
+            bool isCwspVehicle = ColdWarCompat.IsCwspUnitKey(vehicleKey);
+            float searchMeters = isCwspVehicle ? ColdWarCompat.CwspLinkMeters : LinkSearchMeters;
+            float keepMeters = isCwspVehicle ? ColdWarCompat.CwspRelocateKeepMeters : LinkKeepMeters;
             List<Unit> units = UnitRegistry.allUnits;
             if (units != null && radar != null)
             {
                 for (int i = 0; i < units.Count; i++)
                 {
                     Unit u = units[i];
-                    if (u == null || u.disabled || u == vehicle || !ReferenceEquals(u.radar, radar)) continue;
-                    if (FlatDistance(u.transform.position, origin) <= LinkSearchMeters) s_launchers.Add(u.transform.position);
+                    if (u == null || u.disabled || u == vehicle) continue;
+                    bool linked = ReferenceEquals(u.radar, radar);
+                    if (!linked && isCwspVehicle && u.NetworkHQ == vehicle.NetworkHQ && u.definition != null)
+                    {
+                        float linkRadius;
+                        linked = ColdWarCompat.IsCwspBatteryLink(vehicleKey, true, u.definition.jsonKey, u.radar is Radar, out linkRadius);
+                    }
+                    if (!linked) continue;
+                    if (FlatDistance(u.transform.position, origin) <= searchMeters) s_launchers.Add(u.transform.position);
                 }
             }
 
@@ -335,7 +346,7 @@ namespace CnoEvil.Core
                     bool linkLost = false;
                     for (int i = 0; i < s_launchers.Count; i++)
                     {
-                        if (FlatDistance(s_launchers[i], ground) > LinkKeepMeters)
+                        if (FlatDistance(s_launchers[i], ground) > keepMeters)
                         {
                             linkLost = true;
                             break;

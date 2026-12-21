@@ -110,6 +110,10 @@ namespace CnoEvil.Core
                 if (link >= 0) Join(parent, size, i, link);
             }
 
+            // Cold War SAM Pack (CWSP): launchers link to directors and directors link to search/height-finder
+            // radars within 1000 m (Rules.RadarLink / Rules.LauncherLink) without vanilla FireControl components.
+            JoinCwspBatteries(units, parent, size);
+
             for (int i = 0; i < units.Count; i++)
             {
                 if (units[i].Class != SiteClass.RadarBuilding) continue;
@@ -238,6 +242,36 @@ namespace CnoEvil.Core
             for (int i = 0; i < battery.Count; i++)
             {
                 Member member = battery[i];
+                string memberKey = member.Definition != null ? member.Definition.jsonKey : null;
+                bool memberIsCwsp = ColdWarCompat.IsCwspUnitKey(memberKey);
+
+                if (memberIsCwsp)
+                {
+                    bool hasCwspPartner = false;
+                    bool cwspPartnerInRange = false;
+                    float cwspLimitSqr = ColdWarCompat.CwspLinkLimitMeters * ColdWarCompat.CwspLinkLimitMeters;
+                    bool memberIsRadar = IsRadarUnit(member);
+                    for (int j = 0; j < battery.Count; j++)
+                    {
+                        if (j == i) continue;
+                        Member other = battery[j];
+                        string otherKey = other.Definition != null ? other.Definition.jsonKey : null;
+                        float linkRadius;
+                        if (!ColdWarCompat.IsCwspBatteryLink(memberKey, memberIsRadar, otherKey, IsRadarUnit(other), out linkRadius)) continue;
+                        hasCwspPartner = true;
+                        if (FlatSqr(ground[i], ground[j]) < cwspLimitSqr)
+                        {
+                            cwspPartnerInRange = true;
+                            break;
+                        }
+                    }
+                    if (hasCwspPartner)
+                    {
+                        if (!cwspPartnerInRange) return false;
+                        continue;
+                    }
+                }
+
                 bool wantsProvider = member.NeedsLink && anyProvider;
                 bool wantsRadar = member.HasFireControl && anyRadar;
                 if (!wantsProvider && !wantsRadar) continue;
@@ -253,6 +287,56 @@ namespace CnoEvil.Core
                 if (!found) return false;
             }
             return true;
+        }
+
+        private static void JoinCwspBatteries(List<Member> units, int[] parent, int[] size)
+        {
+            for (int i = 0; i < units.Count; i++)
+            {
+                Member member = units[i];
+                string key = member.Definition != null ? member.Definition.jsonKey : null;
+                if (!ColdWarCompat.IsCwspUnitKey(key)) continue;
+
+                bool memberIsRadar = IsRadarUnit(member);
+                if (ColdWarCompat.IsCwspDirectorKey(key))
+                {
+                    // A CWSP director can depend on both a search radar and a height-finder/support radar within 1000 m
+                    // (e.g., Square Pair + P-35 + PRV-17, Flap Lid + Tin Shield + Clam Shell, HPIR + PAR + CWAR).
+                    for (int j = 0; j < units.Count; j++)
+                    {
+                        if (j == i || units[j].Saved.faction != member.Saved.faction) continue;
+                        Member other = units[j];
+                        string otherKey = other.Definition != null ? other.Definition.jsonKey : null;
+                        bool otherIsRadar = IsRadarUnit(other);
+                        if (!otherIsRadar) continue;
+                        float linkRadius;
+                        if (!ColdWarCompat.IsCwspBatteryLink(key, memberIsRadar, otherKey, otherIsRadar, out linkRadius)) continue;
+                        if (FlatSqr(member.Local, other.Local) <= linkRadius * linkRadius)
+                        {
+                            Join(parent, size, i, j);
+                        }
+                    }
+                }
+                else
+                {
+                    // Launcher (or Buk) joins its nearest matching CWSP director/radar within 1000 m.
+                    int nearest = -1;
+                    float best = ColdWarCompat.CwspLinkMeters * ColdWarCompat.CwspLinkMeters;
+                    for (int j = 0; j < units.Count; j++)
+                    {
+                        if (j == i || units[j].Saved.faction != member.Saved.faction) continue;
+                        Member other = units[j];
+                        string otherKey = other.Definition != null ? other.Definition.jsonKey : null;
+                        float linkRadius;
+                        if (!ColdWarCompat.IsCwspBatteryLink(key, memberIsRadar, otherKey, IsRadarUnit(other), out linkRadius)) continue;
+                        float sqr = FlatSqr(member.Local, other.Local);
+                        if (sqr > linkRadius * linkRadius || sqr >= best) continue;
+                        best = sqr;
+                        nearest = j;
+                    }
+                    if (nearest >= 0) Join(parent, size, i, nearest);
+                }
+            }
         }
     }
 }

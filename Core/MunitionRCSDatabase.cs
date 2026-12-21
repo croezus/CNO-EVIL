@@ -75,7 +75,17 @@ namespace CnoEvil.Core
         {
             // MiG-29SMT mod: the KAB-500L (about 530 kg) has radarSize 0.001, 100 x less than the vanilla PAB-250.
             // Value of the vanilla GPO-500.
-            { "mig29smt_KAB500L_info", 0.15f }
+            { "mig29smt_KAB500L_info", 0.15f },
+            // Cold War Naval Pack (CWNP): heavy supersonic anti-ship and cruise missiles cloned from stock cruise prefabs
+            { "cwnp_BazaltInfo", 0.25f },
+            { "cwnp_GranitInfo", 0.30f },
+            { "cwnp_MoskitInfo", 0.15f },
+            { "cwnp_RGM109BInfo", 0.05f },
+            { "cwnp_RGM109CInfo", 0.05f },
+            { "cwnp_RGM84DInfo", 0.03f },
+            // Cold War SAM Pack (CWSP): large first/second-generation SAMs (S-75 11.2 m / 2250 kg, S-200 10.8 m / 7100 kg)
+            { "cwsp_WeaponInfo", 0.15f },
+            { "cwsp_GammonInfo", 0.30f }
         };
 
         // Carriage RCS, by exact WeaponMount.jsonKey, for example:

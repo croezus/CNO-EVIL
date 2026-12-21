@@ -125,6 +125,14 @@ namespace CnoEvil.Patches
                 return false;
             }
 
+            // CWSP yields TrackingGate to CNO-EVIL while active; preserve its fire-control director
+            // sector, support-radar, and channel limits before computing SNR or emitting RWR pings.
+            if (!ColdWarCompat.CanCwspDirectorAdmit(__instance, targetUnit))
+            {
+                __result = false;
+                return false;
+            }
+
             // Radar targets are aircraft and missiles (the vanilla IRadarReturn types) and ships (ShipRadarReturn,
             // queued by Radar_RadarCheck_Patch); ground vehicles never get here.
 

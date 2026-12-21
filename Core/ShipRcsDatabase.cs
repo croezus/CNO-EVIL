@@ -43,6 +43,19 @@ namespace CnoEvil.Core
             // Expansion 2082 Kairos Class Ekranoplan (178 m, 149 m span): the hull box counts the wings (~42 kt, 1.4 M m2).
             // Analog: a 74 m ground-effect ship of 0.38 kt scaled to 178 m, ~5.3 kt, Skolnik ~60000 m2 (ADR-87)
             { "P_Ekranoplan1", 60000.0f },
+            // Cold War Naval Pack (CWNP): conventional Cold War steel hulls, Skolnik X-band broadside RCS (5200 * D_kt^1.5)
+            // Prj. 956 Sarych (156 m, ~7.9 kt full load)
+            { "cwnp_Sarych956", 115000.0f },
+            // USS Ticonderoga CG-47 (173 m, ~9.6 kt full load)
+            { "cwnp_CG47", 155000.0f },
+            // USS Bunker Hill CG-52 (173 m, ~9.8 kt full load)
+            { "cwnp_CG52", 160000.0f },
+            // USS Kidd DDG-993 (172 m, ~9.8 kt full load)
+            { "cwnp_DDG993", 160000.0f },
+            // Prj. 1164 Atlant (186 m, ~11.5 kt full load)
+            { "cwnp_Atlant1164", 202000.0f },
+            // Prj. 1144 Orlan (251 m, ~26 kt full load)
+            { "cwnp_Orlan1144", 690000.0f },
         };
 
         private static readonly HashSet<string> s_logged = new HashSet<string>(StringComparer.Ordinal);

@@ -28,7 +28,9 @@ namespace CnoEvil.Core
                 return MunitionCatalog.Get(station.WeaponInfo).Kind == SeekerKind.SemiActiveRadar;
             }
 
-            return radarUnit.CheckIsTarget(target);
+            if (radarUnit.CheckIsTarget(target)) return true;
+            // Separate CWSP fire-control radars carry no turrets/weapons, so vanilla CheckIsTarget is always false.
+            return ColdWarCompat.IsCwspDirectorTracking(radarUnit, target);
         }
     }
 }

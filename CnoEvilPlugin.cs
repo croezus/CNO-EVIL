@@ -20,11 +20,14 @@ namespace CnoEvil
     [BepInDependency(CnoEvil.Core.M2KCompat.EwGuid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(CnoEvil.Core.M2KCompat.MfdGuid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(CnoEvil.Core.M2KCompat.RadarGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    // Soft dependencies for Cold War SAM Pack and Cold War Naval Pack (cooperation with CWSP CnoBridge & CWNP multi-radar ships)
+    [BepInDependency(CnoEvil.Core.ColdWarCompat.SamPackGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(CnoEvil.Core.ColdWarCompat.NavalPackGuid, BepInDependency.DependencyFlags.SoftDependency)]
     public class CnoEvilPlugin : BaseUnityPlugin
     {
         public const string ModGuid = "com.cnoevil.nuclearoption.overhaul";
         public const string ModName = "CNO-EVIL";
-        public const string ModVersion = "1.1.7.1";
+        public const string ModVersion = "1.1.8";
 
         public static CnoEvilPlugin Instance { get; private set; }
         public static ManualLogSource Log { get; private set; }
@@ -86,6 +89,14 @@ namespace CnoEvil
             if (CnoEvil.Core.RtsaCompat.Installed)
             {
                 Log.LogInfo("Revert To Stone Age found: its radar blind cone and horizon reject targets before CNO-EVIL detection; its clutter scale applies only with CNO-EVIL off.");
+            }
+            if (CnoEvil.Core.ColdWarCompat.SamPackInstalled)
+            {
+                Log.LogInfo("Cold War SAM Pack found: director sectors/channels, RWR STT lock, dynamic radar ranges, and 1 km battery links enabled.");
+            }
+            if (CnoEvil.Core.ColdWarCompat.NavalPackInstalled)
+            {
+                Log.LogInfo("Cold War Naval Pack found: ship/munition RCS tables, Osa X-band profiles, and multi-radar ship EMCON/ARM support enabled.");
             }
 
             Log.LogInfo(string.Format("CNO-EVIL mod active: {0}", CnoEvilConfig.IsModActive));
@@ -196,6 +207,7 @@ namespace CnoEvil
             CnoEvil.Core.CountermeasureProgram.ClearAll();
             CnoEvil.Components.CockpitAttitudeDisplay.ClearAll();
             CnoEvil.Core.AryxWeaponsCompat.ClearAll();
+            CnoEvil.Core.ColdWarCompat.ClearAll();
             CnoEvil.Core.DynamicPlacement.ClearAll();
             CnoEvil.Patches.MiG29InstrumentDriver_Sample_Patch.ClearAll();
             CnoEvil.Components.TacScreenPortalMFD.ClearAll();

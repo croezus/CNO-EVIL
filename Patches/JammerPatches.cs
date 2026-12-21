@@ -120,6 +120,7 @@ namespace CnoEvil.Patches
             try
             {
                 if (!CnoEvilConfig.IsModActive || !EcmChargeBudget.Enabled) return;
+                if (___powerUsage <= 0.0f) return;
                 Aircraft aircraft = __instance.aircraft;
                 if (aircraft == null || ___powerSupply == null) return;
 
@@ -163,12 +164,13 @@ namespace CnoEvil.Patches
         }
 
         [HarmonyPostfix]
-        public static void Postfix(PowerSupply __instance, Aircraft ___aircraft, ref float ___charge, float ___maxCharge)
+        public static void Postfix(PowerSupply __instance, Aircraft ___aircraft, ref float ___charge,
+                                   float ___maxCharge, float ___extraCapacitance)
         {
             try
             {
                 if (!CnoEvilConfig.IsModActive || !EcmChargeBudget.Enabled) return;
-                EcmChargeBudget.AfterSupplyTick(__instance, ___aircraft, ref ___charge, ___maxCharge);
+                EcmChargeBudget.AfterSupplyTick(__instance, ___aircraft, ref ___charge, ___maxCharge, ___extraCapacitance);
             }
             catch (Exception ex)
             {

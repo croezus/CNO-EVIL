@@ -444,6 +444,15 @@ namespace CnoEvil.Patches
                     return false;
                 }
 
+                // CWSP yields GameRadarLink to CNO-EVIL while active; preserve its single-channel
+                // guidance (SNR-125/HPIR), ADATS optical contact, and director track requirements.
+                if (!ColdWarCompat.CanCwspSeekerGuide(missile, illuminator, targetUnit))
+                {
+                    ___trackingStrength = 0.0f;
+                    __result = 0.0f;
+                    return false;
+                }
+
                 int cacheId = missile.GetInstanceID();
                 float evalNow = Time.time;
                 CachedStrength cached;

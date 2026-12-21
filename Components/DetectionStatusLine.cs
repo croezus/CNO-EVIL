@@ -14,8 +14,8 @@ namespace CnoEvil.Components
     /// aircraft transmits, the seconds of decoy battery left ("XMIT 12").
     /// The lines are clones of the vanilla absolute-altitude text, so font, color and theme are vanilla.
     /// Host / single player evaluate the faction tracks locally; a client shows the tier the host sends.
-    /// The RCS is calculated locally on every machine. The RCS line is hidden until the landing gear is retracted and
-    /// locked: the vanilla gear icon occupies the same place on the HMD.
+    /// The RCS is calculated locally on every machine. Both the detection status and RCS lines are hidden until the
+    /// landing gear is retracted and locked: the vanilla gear icon occupies the same place on the HMD.
     /// Refreshes in LateUpdate, after the vanilla app refresh of the frame, and follows the vanilla font size.
     /// </summary>
     public class DetectionStatusLine : MonoBehaviour
@@ -167,7 +167,9 @@ namespace CnoEvil.Components
         {
             if (_text == null) return;
 
-            bool show = DetectionStatus.IsEnabled && aircraft != null;
+            bool show = DetectionStatus.IsEnabled &&
+                        aircraft != null &&
+                        aircraft.gearState == LandingGear.GearState.LockedRetracted;
             DetectionTier tier = DetectionTier.None;
             if (show)
             {

@@ -34,6 +34,16 @@ namespace CnoEvil.Core
             // Expansion 2082 Atrox Class Cruiser (183 m, VLS air defense): the definition gives shipType FFL, which
             // selects the small-ship X band radar. Naval C band like the vanilla destroyer; vanilla range kept (ADR-87).
             { "P_Cruiser1", new PlatformOverride(RadarTemplate.NavalCBand, 0.0f, 0) },
+
+            // Cold War SAM Pack (CWSP): engagement/fire-control radars have VehicleType.RDR, which otherwise selects
+            // HeavySBand. Keep vanilla/dynamic maxRange (0) and assign their physical band templates.
+            { ColdWarCompat.KeySnr75, new PlatformOverride(RadarTemplate.TacticalXBand, 0.0f, 0) },
+            { ColdWarCompat.KeySnr125, new PlatformOverride(RadarTemplate.TacticalXBand, 0.0f, 0) },
+            { ColdWarCompat.KeySquarePair, new PlatformOverride(RadarTemplate.TacticalXBand, 0.0f, 0) },
+            { ColdWarCompat.KeyFlapLid, new PlatformOverride(RadarTemplate.TacticalXBand, 0.0f, 0) },
+            { ColdWarCompat.KeyHpir, new PlatformOverride(RadarTemplate.TacticalXBand, 0.0f, 0) },
+            { ColdWarCompat.KeyCwar, new PlatformOverride(RadarTemplate.TacticalXBand, 0.0f, 0) },
+            { ColdWarCompat.KeyMpq53, new PlatformOverride(RadarTemplate.NavalCBand, 0.0f, 0) },
         };
 
         public static bool TryGet(Unit unit, out PlatformOverride entry)

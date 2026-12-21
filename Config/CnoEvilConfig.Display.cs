@@ -190,7 +190,8 @@ namespace CnoEvil.Config
                 "Show one more line below the altitude on the HUD: the best track that a hostile faction has on your aircraft. " +
                 "ID NO: no track. ID MEM: the enemy lost contact and keeps the track in memory. ID LOW / ID MED / ID HIGH: active track, " +
                 "with the ident tiers (IdentMidQuality, IdentHighQuality; a radar contact gives HIGH). ID OPT: visual contact. " +
-                "In multiplayer the host sends the value to clients that have the mod. A client on a host without the mod does not show the line.");
+                "In multiplayer the host sends the value to clients that have the mod. A client on a host without the mod does not show the line. " +
+                "The line is not shown until the landing gear is retracted and locked.");
             DetectionStatusInterval_s = Bind(c, SectionHud, "DetectionStatusInterval_s", 1.0f,
                 "Interval (s, minimum 0.25) at which the detection status line and the RCS line are calculated. The host also sends detection status changes to clients at this interval.");
             EnableHUDOwnRCS = Bind(c, SectionHud, "EnableHUDOwnRCS", true,

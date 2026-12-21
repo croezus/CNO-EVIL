@@ -42,6 +42,8 @@ namespace CnoEvil.Components
         public Unit AttachedUnit;
         public RadarSpecs Specs;
         public float ThermalNoiseFloor = 0.0f;
+        private float _calibratedMaxRange = -1.0f;
+        private float _calibratedMinSignal = -1.0f;
 
         private void Awake()
         {
@@ -84,6 +86,11 @@ namespace CnoEvil.Components
             float referenceRange;
             Specs = RadarSpecs.GetRadarSpecsForPlatform(AttachedUnit, TargetRadar, out template, out referenceRange);
             ThermalNoiseFloor = RadarPhysics.CalculateThermalNoiseFloor(Specs.BandwidthHz, Specs.NoiseFigureLinear);
+            if (TargetRadar != null)
+            {
+                _calibratedMaxRange = TargetRadar.RadarParameters.maxRange;
+                _calibratedMinSignal = TargetRadar.RadarParameters.minSignal;
+            }
 
             if (EvilLog.On(LogCat.Radar))
             {
@@ -92,6 +99,21 @@ namespace CnoEvil.Components
                 EvilLog.Once(LogCat.Radar, string.Format("Radar {0} {1} {2:F0} W", jsonKey, template, Specs.PeakPowerWatts),
                     "Radar {0} (jsonKey {1}): template {2}, range on 1 m2 {3:F0} km, Pt {4:F0} W",
                     AttachedUnit != null ? EvilLog.Label(AttachedUnit) : name, jsonKey, template, referenceRange * 0.001f, Specs.PeakPowerWatts);
+            }
+        }
+
+        /// <summary>
+        /// O(1) check for radars whose vanilla RadarParameters.maxRange changes dynamically at runtime
+        /// (e.g., CWSP Flap Lid 25 km solo vs 200 km with search radar, Square Pair 30 km vs 200 km).
+        /// </summary>
+        public void EnsureCalibrated()
+        {
+            if (TargetRadar == null) return;
+            RadarParams rp = TargetRadar.RadarParameters;
+            if (Mathf.Abs(rp.maxRange - _calibratedMaxRange) > 1.0f ||
+                Mathf.Abs(rp.minSignal - _calibratedMinSignal) > 0.001f)
+            {
+                InitializeSpecs();
             }
         }
     }

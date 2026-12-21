@@ -85,6 +85,7 @@ namespace CnoEvil.Core
 
             // Radar range equation (cached specs from the emitter when available)
             PhysRadarEmitter emitter = PhysRadarEmitter.Get(radar);
+            if (emitter != null) emitter.EnsureCalibrated();
             RadarSpecs specs;
             if (emitter != null && emitter.ThermalNoiseFloor > 0.0f)
             {
