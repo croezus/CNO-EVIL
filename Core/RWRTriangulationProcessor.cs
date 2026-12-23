@@ -1298,7 +1298,7 @@ namespace CnoEvil.Core
         /// </summary>
         public static void RecordDecoyContact(FactionHQ faction, Unit target, ChaffCloud decoy, Radar sourceRadar)
         {
-            if (target == null || target.disabled || decoy == null || decoy.Chaff == null || sourceRadar == null) return;
+            if (target == null || target.disabled || decoy == null || !decoy.Exists || sourceRadar == null) return;
             if (faction == null)
             {
                 Unit sourceUnit = sourceRadar.GetAttachedUnit();

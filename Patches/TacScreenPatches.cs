@@ -25,11 +25,12 @@ namespace CnoEvil.Patches
             return IsAdvancedCanvasActive() || TacScreenPortalMFD.IsPresetActive();
         }
 
-        // After the Mirage 2000D plugins (M2K): their pages on the TacScreen canvas exist when the portal looks for
-        // covered panels, and the portal cover is the last child
+        // After the plugins that add pages to the TacScreen canvas or change the cockpit glass (M2K, FR-80, FS-20,
+        // Mercator, A-55B): their pages exist when the portal looks for covered panels, and the portal cover is the last child
         [HarmonyPatch("Initialize")]
         [HarmonyPostfix]
-        [HarmonyAfter(M2KCompat.MfdGuid, M2KCompat.RadarGuid)]
+        [HarmonyAfter(M2KCompat.MfdGuid, M2KCompat.RadarGuid, HuntsmenCompat.PluginGuid, PortalGlassCompat.VortexGuid,
+            PortalGlassCompat.MercatorGuid, PortalGlassCompat.EvictorGuid)]
         public static void Initialize_Postfix(TacScreen __instance, Aircraft aircraft, Cockpit cockpit)
         {
             if (aircraft == null) return;

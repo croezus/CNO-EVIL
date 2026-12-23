@@ -724,7 +724,8 @@ namespace CnoEvil.Patches
             s_method = list[0] as MethodInfo;
             s_getTac = FastReflection.CreateFieldGetter<TacScreen>(s_method.DeclaringType, "tac");
             if (s_getTac == null) return false;
-            TacScreenPortalMFD.BeforeEngage = Release;
+            TacScreenPortalMFD.BeforeEngage -= Release;
+            TacScreenPortalMFD.BeforeEngage += Release;
             return true;
         }
 

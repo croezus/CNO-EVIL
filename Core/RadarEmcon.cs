@@ -347,6 +347,8 @@ namespace CnoEvil.Core
                 // Vanilla ClientRpc: sets the flag on every client; a dedicated host does not run it locally
                 try { s_rpcToggleRadar(state.Aircraft, on); }
                 catch (Exception ex) { PatchErrorLog.Once("RadarEmcon.RpcToggleRadar", ex); }
+                try { CenturionCompat.SyncMaster(state.Aircraft, on); }
+                catch (Exception ex) { PatchErrorLog.Once("RadarEmcon.CenturionMaster", ex); }
             }
             else
             {

@@ -23,11 +23,20 @@ namespace CnoEvil
     // Soft dependencies for Cold War SAM Pack and Cold War Naval Pack (cooperation with CWSP CnoBridge & CWNP multi-radar ships)
     [BepInDependency(CnoEvil.Core.ColdWarCompat.SamPackGuid, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(CnoEvil.Core.ColdWarCompat.NavalPackGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    // Loads the FR-80 Huntsman, FS-20 Vortex and Mercator families first when they are installed: the FR-80 patches find
+    // its types by name, and the pages of all three exist when the portal looks for covered panels
+    [BepInDependency(CnoEvil.Core.HuntsmenCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(CnoEvil.Core.PortalGlassCompat.VortexGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(CnoEvil.Core.PortalGlassCompat.MercatorGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(CnoEvil.Core.PortalGlassCompat.EvictorGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    // KR-67 and KRB-67: the patch on their rear seat target list finds the types by name
+    [BepInDependency(CnoEvil.Core.PortalGlassCompat.IfritTandemGuid, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(CnoEvil.Core.PortalGlassCompat.IfritBomberGuid, BepInDependency.DependencyFlags.SoftDependency)]
     public class CnoEvilPlugin : BaseUnityPlugin
     {
         public const string ModGuid = "com.cnoevil.nuclearoption.overhaul";
         public const string ModName = "CNO-EVIL";
-        public const string ModVersion = "1.1.8";
+        public const string ModVersion = "1.1.9";
 
         public static CnoEvilPlugin Instance { get; private set; }
         public static ManualLogSource Log { get; private set; }
@@ -208,6 +217,8 @@ namespace CnoEvil
             CnoEvil.Components.CockpitAttitudeDisplay.ClearAll();
             CnoEvil.Core.AryxWeaponsCompat.ClearAll();
             CnoEvil.Core.ColdWarCompat.ClearAll();
+            CnoEvil.Core.HuntsmenCompat.ClearAll();
+            CnoEvil.Core.PortalGlassCompat.ClearAll();
             CnoEvil.Core.DynamicPlacement.ClearAll();
             CnoEvil.Patches.MiG29InstrumentDriver_Sample_Patch.ClearAll();
             CnoEvil.Components.TacScreenPortalMFD.ClearAll();

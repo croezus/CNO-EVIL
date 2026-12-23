@@ -109,8 +109,9 @@ namespace CnoEvil.Components
             }
         }
 
-        // TacScreen prefabs whose flight instrument screens stay vanilla (user choice): the Su-30 shows them on round dials
-        private static readonly string[] s_vanillaPrefabs = { "tacScreen_Su30" };
+        // TacScreen prefabs whose flight instrument screens stay vanilla (user choice): the Su-30 shows them on round dials,
+        // the F-16M on a wide upper screen with the heading at the left and the horizon ball between the AoA and VSI scales
+        private static readonly string[] s_vanillaPrefabs = { "tacScreen_Su30", "Aryx_F16M_TacScreen" };
 
         private bool IsVanillaCockpit()
         {

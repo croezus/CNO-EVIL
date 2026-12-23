@@ -52,7 +52,7 @@ namespace CnoEvil.Components
         private static readonly Func<TacScreen, TextMeshProUGUI> s_getTimeDisplay = FastReflection.CreateFieldGetter<TacScreen, TextMeshProUGUI>("timeDisplay");
         private static readonly Func<TacScreen, Material> s_getScreenMaterial = FastReflection.CreateFieldGetter<TacScreen, Material>("screenMaterial");
         private static readonly Func<Cockpit, Renderer> s_getScreenRenderer = FastReflection.CreateFieldGetter<Cockpit, Renderer>("tacScreenRender");
-        private static readonly Func<BootHandler, bool> s_getIsBooting = FastReflection.CreateFieldGetter<BootHandler, bool>("IsBooting");
+        private static readonly Func<BootHandler, List<GameObject>> s_getBootObjects = FastReflection.CreateFieldGetter<BootHandler, List<GameObject>>("bootObjects");
 
         // Order of the page hotkeys
         private static readonly CnoEvilConfig.PortalMFDPage[] s_cycleOrder =
@@ -134,6 +134,11 @@ namespace CnoEvil.Components
         private static Rect Px(float x, float y, float width, float height)
         {
             return new Rect(x / TableWidth, y / TableHeight, width / TableWidth, height / TableHeight);
+        }
+
+        private static Rect Px(Rect px)
+        {
+            return Px(px.x, px.y, px.width, px.height);
         }
 
         // Main screen of each TacScreen prefab. The canvas renders into one texture: the cockpit maps the main screen
@@ -334,6 +339,36 @@ namespace CnoEvil.Components
                     new PhysicalScreen(Px(797f, 2f, 185f, 144f), 1.00f, SlotRole.Left),
                     new PhysicalScreen(Px(92f, 154f, 358f, 358f), 1.00f, SlotRole.Center),
                     new PhysicalScreen(Px(593f, 151f, 431f, 361f), 1.00f, SlotRole.Right)
+                }) },
+            // FR-80 Huntsman (mod nukeops.huntsmen): mesh NX_Cockpit_D19_Screen_A_pane is one glass (0.496 x 0.244 m)
+            // u 0..768 v 134..512. The plugin draws all its pages below Canvas/NxHuntsmen; the pages on the glass hide
+            // under the portal, the strips below v 134 stay.
+            { "NX_TacScreen", new ScreenLayout(Px(0f, 134f, 768f, 378f), null) },
+            // MRB-100 Centurion (mod baanish.centurion): mesh tacScreen, side-by-side cockpit; the main MFD (MainFront)
+            // u 3..586 v 146..488 (0.374 x 0.215 m) shows again on the copilot side. One page on the full screen, as on
+            // tacScreen_fastBomber1 with the same rect. The stores, engine, status (turned 90 degrees) and flight
+            // instrument screens keep their own panels.
+            { "Centurion_TacScreen", new ScreenLayout(Px(3f, 146f, 583f, 342f), new[]
+                {
+                    new PhysicalScreen(Px(3f, 146f, 583f, 342f), 1.02f, SlotRole.Left)
+                }) },
+            // A-55B (mod evictor.a55b): the glass shows an own texture of the plugin, so the slots are not places of the
+            // cockpit mesh. Each has the aspect of its face, and the face shows it while the portal is on (ADR-91).
+            { PortalGlassCompat.EvictorLayout, new ScreenLayout(Rect.zero, new[]
+                {
+                    new PhysicalScreen(Px(PortalGlassCompat.EvictorLeft), 1.00f, SlotRole.Left),
+                    new PhysicalScreen(Px(PortalGlassCompat.EvictorCenter), 1.00f, SlotRole.Center),
+                    new PhysicalScreen(Px(PortalGlassCompat.EvictorRight), 1.00f, SlotRole.Right),
+                    new PhysicalScreen(Px(PortalGlassCompat.EvictorLower), 1.00f, SlotRole.Lower)
+                }) },
+            // FS-20 E family (mod fs20vortexfamily): the same with the glass mesh of the plugin (ADR-91). The wide upper
+            // glass has two pages; the lower left MFD has the Center role and the lower right MFD the Lower role.
+            { PortalGlassCompat.VortexLayout, new ScreenLayout(Rect.zero, new[]
+                {
+                    new PhysicalScreen(Px(PortalGlassCompat.VortexUpperLeft), 1.00f, SlotRole.Left),
+                    new PhysicalScreen(Px(PortalGlassCompat.VortexUpperRight), 1.00f, SlotRole.Right),
+                    new PhysicalScreen(Px(PortalGlassCompat.VortexLowerLeft), 1.00f, SlotRole.Center),
+                    new PhysicalScreen(Px(PortalGlassCompat.VortexLowerRight), 1.00f, SlotRole.Lower)
                 }) }
         };
 
@@ -345,6 +380,31 @@ namespace CnoEvil.Components
         /// patch puts back the camera screens that the plugin moved (M2KMfd_CameraOnRight_Patch).
         /// </summary>
         public static Action<TacScreen> BeforeEngage;
+
+        /// <summary>
+        /// Called after the portal went on or off, and after its texture changed: a plugin whose glass is not the
+        /// TacScreen texture sets its glass again (PortalGlassCompat, ADR-91).
+        /// </summary>
+        public static Action<TacScreenPortalMFD> GlassChanged;
+
+        private void NotifyGlass()
+        {
+            if (GlassChanged == null) return;
+            try { GlassChanged(this); }
+            catch (Exception ex) { PatchErrorLog.Once("TacScreenPortalMFD.GlassChanged", ex); }
+        }
+
+        /// <summary>The engaged portal of this TacScreen, or null.</summary>
+        public static TacScreenPortalMFD EngagedOn(TacScreen tacScreen)
+        {
+            if ((object)tacScreen == null) return null;
+            for (int i = 0; i < s_engagedPortals.Count; i++)
+            {
+                TacScreenPortalMFD p = s_engagedPortals[i];
+                if (p != null && (object)p._tacScreen == (object)tacScreen) return p;
+            }
+            return null;
+        }
 
         /// <summary>The portal of this TacScreen is on: the vanilla camera screens belong to the EOTS page.</summary>
         public static bool IsEngagedOn(TacScreen tacScreen)
@@ -590,6 +650,15 @@ namespace CnoEvil.Components
         private bool _engaged;
         private float _nextTick;
         private BootHandler _bootHandler;
+        // Layout key of an aircraft with its own glass, and the plugin component that must bind to the TacScreen before
+        // the portal is built (PortalGlassCompat, ADR-91)
+        private string _glassLayout;
+        private Component _glassGate;
+        private bool _buildPending;
+        // Self-test of the aircraft plugin on all screens (FR-80, ADR-92): the portal turns on after it
+        private Behaviour _startup;
+        // The aircraft plugin already renders the TacScreen into an own larger texture (FR-80, ADR-92)
+        private bool _foreignScale;
 
         private float _appliedRenderScale = 1f;
         private float _vanillaScaleFactor = 1f;
@@ -613,6 +682,9 @@ namespace CnoEvil.Components
         private CnoEvilConfig.PortalMFDPage _pageBeforeAutoEots;
 
         public Aircraft Aircraft { get { return _aircraft; } }
+        public TacScreen TacScreen { get { return _tacScreen; } }
+        // The texture the TacScreen camera renders into: the larger copy while the render scale is on
+        public Texture ScreenTexture { get { return _renderTexture; } }
         public TMP_FontAsset Font { get { return _font; } }
         // Layer of the TacScreen canvas: the main camera does not draw it (HMD window off-screen render, ADR-81)
         public int CanvasLayer { get { return _canvas != null ? _canvas.gameObject.layer : 5; } }
@@ -649,11 +721,26 @@ namespace CnoEvil.Components
                 return;
             }
             _canvasScaler = _canvas.GetComponent<CanvasScaler>();
+            AdoptForeignTexture();
+            _startup = HuntsmenCompat.StartupOf(aircraft);
             _bootHandler = tacScreen != null ? tacScreen.GetComponentInChildren<BootHandler>(true) : null;
 
             TextMeshProUGUI time = s_getTimeDisplay != null ? s_getTimeDisplay(tacScreen) : null;
             if (time != null) _font = time.font;
 
+            _glassLayout = PortalGlassCompat.LayoutKey(aircraft);
+            _glassGate = PortalGlassCompat.GateOf(aircraft);
+            if (_glassGate != null && !PortalGlassCompat.IsGateOpen(_glassGate))
+            {
+                _buildPending = true;
+                return;
+            }
+            FinishInitialize();
+        }
+
+        private void FinishInitialize()
+        {
+            _buildPending = false;
             // Before ApplyRenderScale: it changes the texture and the scale factor, not the canvas units
             _canvasSize = CanvasUnits(_canvasScaler);
             FindExtraCanvases();
@@ -664,14 +751,63 @@ namespace CnoEvil.Components
             Build();
             _built = true;
             SubscribeLiveSettings(true);
-            // When BootHandler is present, defer initial engage to Update() so BootHandler.Start() runs first
-            // and hides bootObjects (CanvasGroup.alpha = 0) before PortalMFD touches them.
-            if (_bootHandler == null) SetEngaged(IsPresetActive());
+            // The portal turns on in Update: BootHandler.Start runs before it and hides the boot objects
+            // (CanvasGroup.alpha = 0) before PortalMFD touches them.
         }
 
-        private bool IsBooting()
+        /// <summary>
+        /// A plugin (FR-80 ScreenCrisp) can give the TacScreen camera an own larger texture and multiply the canvas scale
+        /// factor before the portal starts. TacScreen.renderTexture stays the small one: with it, the canvas size in
+        /// units would be too small and the canvas would be enlarged twice. The camera texture is then the screen texture.
+        /// </summary>
+        private void AdoptForeignTexture()
         {
-            return _bootHandler != null && s_getIsBooting != null && s_getIsBooting(_bootHandler);
+            _foreignScale = false;
+            RenderTexture target = _screenCam != null ? _screenCam.targetTexture : null;
+            if (target == null || _renderTexture == null || target.name == HiResName) return;
+            if (target.width == _renderTexture.width && target.height == _renderTexture.height) return;
+            if (_canvasScaler == null || _canvasScaler.uiScaleMode != CanvasScaler.ScaleMode.ConstantPixelSize) return;
+            if (CnoEvilPlugin.Log != null)
+            {
+                CnoEvilPlugin.Log.LogInfo(string.Format("TacScreenPortalMFD: {0} uses the texture of the aircraft plugin {1}, vanilla {2}, scale factor {3:F2}.",
+                    PrefabName(), TextureLabel(target), TextureLabel(_renderTexture), _canvasScaler.scaleFactor));
+            }
+            _renderTexture = target;
+            _foreignScale = true;
+        }
+
+        /// <summary>Start of an aircraft plugin that the game flag does not show: the FR-80 self-test, the A-55B before its boot.</summary>
+        private bool IsStartupRunning()
+        {
+            return (_startup != null && _startup.enabled) || PortalGlassCompat.IsBootPending(_glassGate, _aircraft);
+        }
+
+        /// <summary>
+        /// The plugin of the aircraft moves the camera windows when it binds to the TacScreen: the portal records their
+        /// place after that, so they go back to the plugin when the portal turns off.
+        /// </summary>
+        private void BuildWhenReady()
+        {
+            try
+            {
+                if (_glassGate != null && !PortalGlassCompat.IsGateOpen(_glassGate)) return;
+                FinishInitialize();
+            }
+            catch (Exception ex)
+            {
+                _buildPending = false;
+                PatchErrorLog.Once("TacScreenPortalMFD.BuildWhenReady", ex);
+            }
+        }
+
+        /// <summary>
+        /// Start procedure of the aircraft (game 0.35, all aircraft): from the spawn on the ground to the end of the boot
+        /// pages. The flag is static and only the local aircraft has a TacScreen. A stored BootHandler is not a test:
+        /// a plugin can destroy it and add its own (A-55B).
+        /// </summary>
+        private static bool IsBooting()
+        {
+            return BootHandler.IsBooting;
         }
 
         #region Render scale
@@ -690,6 +826,8 @@ namespace CnoEvil.Components
         {
             float scale = ConfigRenderScale();
             _appliedRenderScale = scale;
+            // The glass shows the texture of the plugin through a property block: a copy would only be a second enlargement
+            if (_foreignScale) return;
             if (scale <= 1.01f || _renderTexture == null || _screenCam == null || _canvasScaler == null) return;
             if (_canvasScaler.uiScaleMode != CanvasScaler.ScaleMode.ConstantPixelSize) return;
             if (_renderTexture.width <= 0 || _renderTexture.height <= 0) return;
@@ -1143,7 +1281,7 @@ namespace CnoEvil.Components
         /// hides their images, but their TMP texts still draw over it (OA-27 BasicFlightInstrument), so SetEngaged
         /// hides the panels too, except the parts outside the backdrops (FindKeptParts). A node that is not covered
         /// but touches a backdrop is a container, and its children are examined at any depth (RAH-72: all panels
-        /// below one full canvas Image).
+        /// below one full canvas Image). On a cockpit with its own glass (ADR-91) every panel is hidden as a whole.
         /// </summary>
         private void FindCoveredPanels()
         {
@@ -1246,6 +1384,16 @@ namespace CnoEvil.Components
                     (_landingCamDisplay != null && child.gameObject == _landingCamDisplay)) continue;
                 // The dial panel moves out of the cover while the portal is on (ADR-68)
                 if (_dialPanel != null && child == _dialPanel) continue;
+                if (_glassLayout != null)
+                {
+                    // Own glass (ADR-91): the slots are not places of the vanilla panels, so a panel can lie across two
+                    // slots (A-55B BasicFlightInstrument). The pilot sees only the slots: every panel hides as a whole.
+                    HiddenPanel whole = new HiddenPanel();
+                    whole.Target = child;
+                    _hidden.Add(whole);
+                    names.Add(prefix != null ? prefix + "/" + child.name : child.name);
+                    continue;
+                }
                 Vector2 childPos, childSize, childX, childY;
                 ChildPlace(parentPivot, child, pivotPos, size, axisX, axisY, out childPos, out childSize, out childX, out childY);
                 Rect r = Bounds(child.pivot, childPos, childSize, childX, childY);
@@ -1419,13 +1567,16 @@ namespace CnoEvil.Components
             return right;
         }
 
-        private static void HidePanel(HiddenPanel p)
+        private void HidePanel(HiddenPanel p)
         {
             if (p.Target == null || p.Group != null) return;
             p.Group = p.Target.GetComponent<CanvasGroup>();
             p.Added = p.Group == null;
             if (p.Added) p.Group = p.Target.gameObject.AddComponent<CanvasGroup>();
             p.Alpha = p.Group.alpha;
+            // The portal turns on in the frame when the boot sequence ends: BootHandler has the panel at 0 and fades it in
+            // later (ActivateWithDelay), so 0 is not the value to put back
+            if (p.Alpha <= 0f && IsBootObject(p.Target)) p.Alpha = 1f;
             p.Group.alpha = 0f;
             for (int i = 0; i < p.KeepTargets.Count; i++)
             {
@@ -1435,6 +1586,12 @@ namespace CnoEvil.Components
                 keep.ignoreParentGroups = true;
                 p.KeepGroups.Add(keep);
             }
+        }
+
+        private bool IsBootObject(RectTransform panel)
+        {
+            List<GameObject> objects = _bootHandler != null && s_getBootObjects != null ? s_getBootObjects(_bootHandler) : null;
+            return objects != null && objects.Contains(panel.gameObject);
         }
 
         /// <summary>
@@ -1521,8 +1678,9 @@ namespace CnoEvil.Components
         /// Table key of the TacScreen: the prefab name, else the longest key the name contains (a mod loader can give
         /// the instance another name than prefab + "(Clone)"); null when no key fits.
         /// </summary>
-        private static string LayoutKey(string prefab)
+        private string LayoutKey(string prefab)
         {
+            if (_glassLayout != null && s_layouts.ContainsKey(_glassLayout)) return _glassLayout;
             if (s_layouts.ContainsKey(prefab)) return prefab;
             string best = null;
             foreach (string key in s_layouts.Keys)
@@ -1999,14 +2157,16 @@ namespace CnoEvil.Components
                 _main.gameObject.SetActive(false);
             }
             RecordChildCounts();
+            NotifyGlass();
         }
 
         private void Update()
         {
+            if (_buildPending) BuildWhenReady();
             if (!_built) return;
             try
             {
-                SetEngaged(IsPresetActive() && _aircraft != null && !_aircraft.disabled && !IsBooting());
+                SetEngaged(IsPresetActive() && _aircraft != null && !_aircraft.disabled && !IsBooting() && !IsStartupRunning());
                 if (!_engaged) return;
 
                 // BootHandler.ActivateWithDelay fades CanvasGroup.alpha back to 1 on bootObjects after boot finishes;
@@ -2113,6 +2273,7 @@ namespace CnoEvil.Components
             {
                 RestoreRenderScale();
                 ApplyRenderScale();
+                NotifyGlass();
             }
 
             for (int i = 0; i < _slots.Length; i++)
@@ -2195,6 +2356,7 @@ namespace CnoEvil.Components
                 if ((object)_tacScreen != null) s_engagedScreens.Remove(_tacScreen);
                 SetPortalEngaged(this, false);
                 RestoreRenderScale();
+                NotifyGlass();
             }
             catch (Exception ex)
             {

@@ -7,10 +7,16 @@ namespace CnoEvil.Core
 {
     /// <summary>
     /// One chaff cloud or active decoy in flight: the vanilla RadarChaff object (position, velocity) and its launch time.
+    /// A towed decoy of another mod (HuntsmenCompat, ADR-89) has no RadarChaff: TowedBody gives its position, the tow gives
+    /// its power, so it transmits until the tow is cut.
     /// </summary>
     public sealed class ChaffCloud
     {
         public RadarChaff Chaff;
+        // Towed decoy: the body on the cable and its velocity, written by HuntsmenCompat; null for every other cloud
+        public Transform TowedBody;
+        public Vector3 TowedVelocity;
+        public bool Towed;
         public Unit Owner;
         public float LaunchTime;
         public int Id;
@@ -18,12 +24,21 @@ namespace CnoEvil.Core
         public bool IsDecoy;
 
         /// <summary>
-        /// Chaff: younger than ChaffLifetime_s. Decoy: its battery is not empty (DecoyArmDelay_s + DecoyActiveTime_s).
+        /// The object of the cloud still exists.
+        /// </summary>
+        public bool Exists
+        {
+            get { return Towed ? TowedBody != null : Chaff != null; }
+        }
+
+        /// <summary>
+        /// Towed decoy: until the tow is cut. Chaff: younger than ChaffLifetime_s. Decoy: its battery is not empty (DecoyArmDelay_s + DecoyActiveTime_s).
         /// </summary>
         public bool Alive
         {
             get
             {
+                if (Towed) return TowedBody != null;
                 if (Chaff == null) return false;
                 float age = Time.timeSinceLevelLoad - LaunchTime;
                 if (IsDecoy) return age < CnoEvilConfig.DecoyArmDelay_s.Value + CnoEvilConfig.DecoyActiveTime_s.Value;
@@ -33,15 +48,17 @@ namespace CnoEvil.Core
 
         /// <summary>
         /// Seconds of battery left while a decoy transmits; 0 before arming, after the battery, and for chaff.
+        /// A towed decoy has no battery: infinity after arming.
         /// </summary>
         public float TransmitTimeLeft
         {
             get
             {
-                if (!IsDecoy || Chaff == null) return 0.0f;
+                if (!IsDecoy || !Exists) return 0.0f;
                 float age = Time.timeSinceLevelLoad - LaunchTime;
                 float arm = CnoEvilConfig.DecoyArmDelay_s.Value;
                 if (age < arm) return 0.0f;
+                if (Towed) return float.PositiveInfinity;
                 return Mathf.Max(0.0f, arm + CnoEvilConfig.DecoyActiveTime_s.Value - age);
             }
         }
@@ -63,12 +80,12 @@ namespace CnoEvil.Core
 
         public Vector3 Position
         {
-            get { return Chaff.transform.position; }
+            get { return Towed ? TowedBody.position : Chaff.transform.position; }
         }
 
         public Vector3 Velocity
         {
-            get { return ChaffCloudRegistry.ReadVelocity(Chaff); }
+            get { return Towed ? TowedVelocity : ChaffCloudRegistry.ReadVelocity(Chaff); }
         }
 
         /// <summary>
@@ -145,17 +162,56 @@ namespace CnoEvil.Core
         public static void Add(RadarChaff chaff, Unit owner, bool isDecoy)
         {
             if (chaff == null) return;
-            ChaffCloud cloud = s_pool.Count > 0 ? s_pool.Pop() : new ChaffCloud();
+            ChaffCloud cloud = Take(owner, isDecoy);
             cloud.Chaff = chaff;
+        }
+
+        /// <summary>
+        /// Adds a towed active decoy. The caller keeps the result to write its velocity and to remove it (RemoveTowed).
+        /// </summary>
+        public static ChaffCloud AddTowed(Transform body, Unit owner)
+        {
+            if (body == null) return null;
+            ChaffCloud cloud = Take(owner, true);
+            cloud.TowedBody = body;
+            cloud.Towed = true;
+            return cloud;
+        }
+
+        /// <summary>
+        /// The tow is cut: the decoy is spent at once. The id check protects a cloud object that the pool gave out again.
+        /// </summary>
+        public static void RemoveTowed(ChaffCloud cloud, int id)
+        {
+            if (cloud == null || cloud.Id != id || !cloud.Towed) return;
+            cloud.TowedBody = null;
+            Prune();
+        }
+
+        private static ChaffCloud Take(Unit owner, bool isDecoy)
+        {
+            ChaffCloud cloud = s_pool.Count > 0 ? s_pool.Pop() : new ChaffCloud();
             cloud.Owner = owner;
             cloud.LaunchTime = Time.timeSinceLevelLoad;
             cloud.Id = s_nextId++;
             cloud.IsDecoy = isDecoy;
             s_clouds.Add(cloud);
+            return cloud;
+        }
+
+        private static void Recycle(ChaffCloud cloud)
+        {
+            cloud.Chaff = null;
+            cloud.TowedBody = null;
+            cloud.TowedVelocity = Vector3.zero;
+            cloud.Towed = false;
+            cloud.Owner = null;
+            s_pool.Push(cloud);
         }
 
         /// <summary>
         /// Longest battery time left of the decoys of this unit that transmit now (for the cockpit indicator); 0 = none.
+        /// Towed decoys have no battery and are not counted: they have the indicator of their own mod.
         /// </summary>
         public static float DecoyTransmitTimeLeft(Unit owner)
         {
@@ -164,7 +220,7 @@ namespace CnoEvil.Core
             for (int i = 0; i < s_clouds.Count; i++)
             {
                 ChaffCloud cloud = s_clouds[i];
-                if (!cloud.IsDecoy || cloud.Owner != owner) continue;
+                if (!cloud.IsDecoy || cloud.Towed || cloud.Owner != owner) continue;
                 best = Mathf.Max(best, cloud.TransmitTimeLeft);
             }
             return best;
@@ -180,9 +236,7 @@ namespace CnoEvil.Core
                 ChaffCloud cloud = s_clouds[i];
                 if (cloud.Alive) continue;
                 s_clouds.RemoveAt(i);
-                cloud.Chaff = null;
-                cloud.Owner = null;
-                s_pool.Push(cloud);
+                Recycle(cloud);
             }
         }
 
@@ -190,9 +244,7 @@ namespace CnoEvil.Core
         {
             for (int i = 0; i < s_clouds.Count; i++)
             {
-                s_clouds[i].Chaff = null;
-                s_clouds[i].Owner = null;
-                s_pool.Push(s_clouds[i]);
+                Recycle(s_clouds[i]);
             }
             s_clouds.Clear();
         }

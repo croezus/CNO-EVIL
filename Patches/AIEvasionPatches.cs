@@ -48,11 +48,11 @@ namespace CnoEvil.Patches
                 else
                 {
                     ChaffCloud cloud = AIMissileTactics.RecentOwnCloud(___aircraft);
-                    if (cloud != null && cloud.Chaff != null && fromMissile.sqrMagnitude > 1.0f)
+                    if (cloud != null && cloud.Exists && fromMissile.sqrMagnitude > 1.0f)
                     {
                         // Offset of the aircraft from its cloud across the missile line of sight
                         Vector3 los = fromMissile.normalized;
-                        Vector3 offset = pos - cloud.Chaff.transform.position;
+                        Vector3 offset = pos - cloud.Position;
                         offset -= los * Vector3.Dot(offset, los);
                         if (Vector3.Dot(evade, offset) < 0.0f) evade = -evade;
                         AIMissileTactics.LogTurnAway(___aircraft, cloud);
@@ -130,14 +130,14 @@ namespace CnoEvil.Patches
                 if (___countermeasureType != "ARH" && ___countermeasureType != "SARH") return;
 
                 ChaffCloud cloud = AIMissileTactics.RecentOwnCloud(___aircraft);
-                if (cloud == null || cloud.Chaff == null) return;
+                if (cloud == null || !cloud.Exists) return;
 
                 Vector3 pos = ___aircraft.transform.position;
                 Vector3 fromMissile = pos - ___reactingToMissiles.transform.position;
                 if (fromMissile.sqrMagnitude <= 1.0f) return;
 
                 Vector3 los = fromMissile.normalized;
-                Vector3 offset = pos - cloud.Chaff.transform.position;
+                Vector3 offset = pos - cloud.Position;
                 offset -= los * Vector3.Dot(offset, los);
 
                 Vector3 evade = ___missileEvadeVector;

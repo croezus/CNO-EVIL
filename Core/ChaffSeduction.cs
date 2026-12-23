@@ -163,6 +163,16 @@ namespace CnoEvil.Core
             return true;
         }
 
+        /// <summary>
+        /// The seeker of this missile tracks this cloud now.
+        /// </summary>
+        public static bool IsHeldBy(int missileId, ChaffCloud cloud, int cloudId)
+        {
+            CaptureState state;
+            return s_states.TryGetValue(missileId, out state) && state.Cloud != null && state.Cloud == cloud &&
+                   state.CloudId == cloudId && cloud.Id == cloudId;
+        }
+
         public static void Clear(int missileId)
         {
             s_states.Remove(missileId);
