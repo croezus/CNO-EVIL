@@ -10,7 +10,7 @@ namespace CnoEvil.Components
     /// <summary>
     /// Map and minimap (DynamicMap) zone of each active jamming pod beam of the player's faction: a translucent white
     /// cone from the pod owner along the beam axis, full angle StandoffJamming.PhysicsConeDeg (-10 dB edge), length = the
-    /// target distance plus the beam tail (StandoffJamming.BeyondTargetFraction, faded out), at most the pod range. Replaces the vanilla straight jam line (JammedMarker_Update_Patch).
+    /// target distance plus the beam tail (JammingConeProcessor.BeyondTargetFraction, faded out), at most the pod range. Replaces the vanilla straight jam line (JammedMarker_Update_Patch).
     /// The faction knows its own jammers, so the live owner position and beam axis are shown.
     /// Zero heap allocations per frame, pre-allocated pool of POOL_SIZE cones.
     /// </summary>
@@ -72,8 +72,8 @@ namespace CnoEvil.Components
                     Vector3 toTarget = new Vector3((targetGlobal.x - ownerGlobal.x) * mapFactor, (targetGlobal.z - ownerGlobal.z) * mapFactor, 0f);
                     if (toTarget.sqrMagnitude < 0.000001f) continue;
 
-                    // Ends where the physics taper reaches 0 (StandoffJamming.BeyondTargetFactor), at most the pod range
-                    float worldLength = (targetGlobal - ownerGlobal).magnitude * (1.0f + StandoffJamming.BeyondTargetFraction);
+                    // Ends where the physics taper reaches 0 (JammingConeProcessor.BeyondTargetFactor), at most the pod range
+                    float worldLength = (targetGlobal - ownerGlobal).magnitude * (1.0f + JammingConeProcessor.BeyondTargetFraction);
                     if (beam.MaxRange > 0.0f && worldLength > beam.MaxRange) worldLength = beam.MaxRange;
                     float length = worldLength * mapFactor;
                     if (length < 0.001f) continue;

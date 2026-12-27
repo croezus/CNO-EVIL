@@ -167,8 +167,16 @@ namespace CnoEvil.Core
             if (track == null || dt <= 0.0f) return;
             float r = SumSensorRates(track, now);
             if (r <= 0.0f) return;
-            float q = Mathf.Clamp01(track.TrackingQuality);
-            track.TrackingQuality = Mathf.Clamp01(1.0f - (1.0f - q) * Mathf.Exp(-r * dt));
+            track.TrackingQuality = FilledQuality(track.TrackingQuality, r, dt);
+        }
+
+        /// <summary>
+        /// Q after dt seconds at the summed fill rate (1/s).
+        /// </summary>
+        public static float FilledQuality(float quality, float rate, float dt)
+        {
+            float q = Mathf.Clamp01(quality);
+            return Mathf.Clamp01(1.0f - (1.0f - q) * Mathf.Exp(-rate * dt));
         }
 
         #endregion

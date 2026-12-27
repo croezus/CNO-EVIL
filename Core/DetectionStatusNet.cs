@@ -29,7 +29,7 @@ namespace CnoEvil.Core
         {
             get
             {
-                NetworkManagerNuclearOption nm = NetworkManagerNuclearOption.i;
+                NetworkManagerNuclearOption nm = NetworkManagerNuclearOption.IsLoaded ? NetworkManagerNuclearOption.i : null;
                 if (nm == null || nm.Client == null || !nm.Client.Active || nm.Client.IsHost) return false;
                 return nm.Server == null || !nm.Server.Active;
             }

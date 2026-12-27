@@ -23,6 +23,22 @@ namespace CnoEvil.Core
 
     public static class DopplerClutterProcessor
     {
+        // Smallest angle (deg) below the horizontal that counts as look-down
+        private const float MinLookDownDeg = 0.2f;
+
+        /// <summary>
+        /// The line of sight meets the ground behind the target (A-025, ADR-102). From the height h the horizon is
+        /// sqrt(2 h / (k RE)) below the horizontal; the map is flat, so the curvature lowers a target at the distance d by
+        /// d / (2 k RE) more. radarHeight 0 (unknown or on the ground) or no curvature: the horizontal is the horizon.
+        /// </summary>
+        public static bool IsBelowHorizon(float elevationDeg, float distance, float radarHeight)
+        {
+            if (radarHeight <= 0.0f || !CnoEvilConfig.EarthCurvatureEnabled.Value) return elevationDeg < -MinLookDownDeg;
+            float dipDeg = Mathf.Sqrt(2.0f * radarHeight / RadarPhysics.EffectiveEarthRadiusMeters) * Mathf.Rad2Deg;
+            float curveDeg = distance / RadarPhysics.TwoEffectiveRadius * Mathf.Rad2Deg;
+            return elevationDeg - curveDeg < -Mathf.Max(MinLookDownDeg, dipDeg);
+        }
+
         /// <summary>
         /// Evaluates radial velocity, ground clutter notch gate, and look-down conditions,
         /// taking into account ECM Doppler smearing (VGPO) and HOJ vulnerability.
@@ -38,7 +54,8 @@ namespace CnoEvil.Core
             bool isHelicopterWithHERM,
             float targetEcmIntensity = 0.0f,
             float targetAltitudeAboveTerrain = 500.0f,
-            bool seaSurfaceTarget = false)
+            bool seaSurfaceTarget = false,
+            float radarHeightAboveSurface = 0.0f)
         {
             DopplerResult res;
 
@@ -59,8 +76,8 @@ namespace CnoEvil.Core
             float horizontalDist = Mathf.Sqrt(losVec.x * losVec.x + losVec.z * losVec.z);
             res.ElevationAngleDeg = Mathf.Atan2(losVec.y, Mathf.Max(1.0f, horizontalDist)) * Mathf.Rad2Deg;
 
-            // Strict geometric look-down: radar line-of-sight points below the local horizon
-            bool isGeometricLookDown = res.ElevationAngleDeg < -0.2f;
+            // Look-down: the line of sight points below the horizon of the radar
+            bool isGeometricLookDown = IsBelowHorizon(res.ElevationAngleDeg, dist, radarHeightAboveSurface);
             res.IsLookingDown = isGeometricLookDown;
 
             // Clutter background condition:
@@ -112,7 +129,7 @@ namespace CnoEvil.Core
                 }
                 else
                 {
-                    // Clear / open sky (чисте небо) without ground clutter: filter is bypassed, notch is 90% ignored
+                    // Open sky without ground clutter: the notch does not reject the target
                     res.TrackRejectedByNotch = false;
                 }
             }

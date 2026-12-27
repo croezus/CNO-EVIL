@@ -42,6 +42,9 @@ namespace CnoEvil.Patches
     [HarmonyPatch(typeof(RadarChaff), "LaunchChaff")]
     public static class RadarChaff_LaunchChaff_Patch
     {
+        // Longer than the vanilla removal (1 s after the lifetime)
+        private const float RemoveDelay_s = 2.0f;
+
         [HarmonyPostfix]
         public static void Postfix(RadarChaff __instance, Aircraft aircraft)
         {
@@ -54,9 +57,17 @@ namespace CnoEvil.Patches
                     DecoyDispenserSetup.OnLaunched(__instance, decoy);
                     DecoyDispenserSetup.AiDecoyLaunched(aircraft);
                 }
-                else
+                else if (CnoEvilConfig.IsModActive)
                 {
+                    // With the mod off, the chaff of another mod (MiG-29) keeps the values of its prefab (ADR-61)
                     ChaffDispenserSetup.OnLaunched(__instance);
+                }
+                // Vanilla removes the object only while its particles still play: a cloud that lives longer than its
+                // particles (lifetime set after the prefab was built) would stay for ever (A-055)
+                if (CnoEvilConfig.IsModActive)
+                {
+                    float life = (decoy != null) ? DecoyDispenserSetup.TotalLifetime() : Mathf.Max(1.0f, CnoEvilConfig.ChaffLifetime_s.Value);
+                    UnityEngine.Object.Destroy(__instance.gameObject, life + RemoveDelay_s);
                 }
                 ChaffCloudRegistry.Prune();
                 ChaffCloudRegistry.Add(__instance, aircraft, decoy != null);
@@ -237,8 +248,9 @@ namespace CnoEvil.Patches
     public static class Aircraft_Countermeasures_Patch
     {
         [HarmonyPrefix]
-        public static bool Prefix(Aircraft __instance, ref byte? index)
+        public static bool Prefix(Aircraft __instance, ref byte? index, bool __runOriginal)
         {
+            if (!__runOriginal) return false; // Another mod skipped the call before this prefix
             try
             {
                 if (CountermeasureProgram.BlocksCall(__instance)) return false;

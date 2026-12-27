@@ -34,7 +34,7 @@ namespace CnoEvil.Core
         private class SupplyState
         {
             // Since the last supply tick: sum of the vanilla jammer draw rates (kW), to separate the other users,
-            // energy the vanilla jammer drew (kJ) and seconds of jamming
+            // energy the vanilla jammer drew (kJ) and seconds of jamming (sum of all jammers of the aircraft)
             public float JammerRate;
             public float JammerEnergy;
             public float JammerTime;
@@ -145,6 +145,9 @@ namespace CnoEvil.Core
                 if (gain > limit) charge = chargeBefore + limit;
             }
 
+            // Two ECM pods both report the time of the tick, but the budget is time of jamming: each pod has half the power
+            // and half the intensity of a built-in jammer (A-053)
+            jammerTime = Mathf.Min(jammerTime, dt);
             if (jammerTime > 0.0f)
             {
                 float duration = Mathf.Max(0.1f, jamDurationS);

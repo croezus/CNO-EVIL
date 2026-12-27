@@ -225,7 +225,7 @@ namespace CnoEvil.Patches
                     missile = true;
                     power = 1f;
                     if (receiver != null && receiver.HearsMissile(w.Missile)) continue;
-                    Vector3 to = Vector3.ProjectOnPlane(w.Position - own, Vector3.up);
+                    Vector3 to = Vector3.ProjectOnPlane(w.Position.ToLocalPosition() - own, Vector3.up);
                     rwr.Add(new ValueTuple<float, int>(Vector3.SignedAngle(forward, to, Vector3.up), LetterMissile));
                 }
             }
@@ -251,8 +251,8 @@ namespace CnoEvil.Patches
         }
 
         /// <summary>
-        /// The first unit of the target list, as the plugin takes it. Without a faction position (bearing-only track)
-        /// the range is 0.
+        /// The first unit of the target list, as the plugin takes it. Without a faction position (bearing-only track, or
+        /// a target the faction does not know) the range is 0.
         /// </summary>
         private static void WriteTarget(Binding b, Aircraft aircraft, object state)
         {
@@ -278,6 +278,13 @@ namespace CnoEvil.Patches
                 GlobalPosition estimate;
                 float error;
                 if (RWRTriangulationProcessor.TryGetFactionEstimate(track, target, out estimate, out error)) pos = estimate.ToLocalPosition();
+                else ranged = false;
+            }
+            else if (hq != null)
+            {
+                // No track, or no degradation: the vanilla known position, as on the TSD page (A-095)
+                GlobalPosition known;
+                if (hq.TryGetKnownPosition(target, out known)) pos = known.ToLocalPosition();
                 else ranged = false;
             }
 
@@ -538,7 +545,7 @@ namespace CnoEvil.Patches
                 if (missiles.Count >= MaxMissiles) break;
                 if (!w.Warned || !w.HasKinematics || w.Missile == null) continue;
                 if (receiver != null && receiver.HearsMissile(w.Missile)) continue;
-                Vector3 to = Vector3.ProjectOnPlane(w.Position - own, Vector3.up);
+                Vector3 to = Vector3.ProjectOnPlane(w.Position.ToLocalPosition() - own, Vector3.up);
                 missiles.Add(Vector3.SignedAngle(forward, to, Vector3.up));
             }
         }

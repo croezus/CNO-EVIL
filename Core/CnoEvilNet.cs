@@ -33,9 +33,9 @@ namespace CnoEvil.Core
 
     public enum NetKind : byte
     {
-        Hello = 1,          // client -> host: protocol, mod version
-        Welcome = 2,        // host -> client: protocol, host mod switch, config key hash
-        HostState = 3,      // host -> client: host mod switch changed
+        Hello = 1,          // client -> host: protocol, config key hash
+        Welcome = 2,        // host -> client: protocol, host mod switch, mod stations usable, config key hash
+        HostState = 3,      // host -> client: host mod switch or mod stations usable changed
         DetectionTier = 4,  // host -> client: detection status line tier
         TrackBatch = 5,     // host -> client: faction track upserts and removals
         TrackReset = 6,     // host -> client: drop all faction tracks, faction of the next tracks
@@ -55,7 +55,7 @@ namespace CnoEvil.Core
     public delegate void NetHandler(INetworkPlayer sender, NetworkReader reader);
 
     /// <summary>
-    /// A client that announced the mod with the same protocol (host side).
+    /// A client that announced the mod with the same protocol and the same settings list (host side).
     /// </summary>
     public class NetPeer
     {
@@ -128,7 +128,7 @@ namespace CnoEvil.Core
     /// </summary>
     public static class CnoEvilNet
     {
-        public const ushort Protocol = 12;
+        public const ushort Protocol = 13;
 
         // Payload limit of one packet: below the smallest transport MTU (Steam 1198 bytes) with headers
         public const int MaxPacketBytes = 1100;
@@ -155,6 +155,7 @@ namespace CnoEvil.Core
         private static readonly List<NetPeer> s_peers = new List<NetPeer>();
         private static float s_nextPeerRefresh;
         private static bool s_lastSentHostModActive;
+        private static bool s_lastSentStationsUsable;
         private static readonly Dictionary<INetworkPlayer, float> s_unmoddedSince = new Dictionary<INetworkPlayer, float>();
         private static readonly List<INetworkPlayer> s_unmoddedStale = new List<INetworkPlayer>();
 
@@ -164,6 +165,7 @@ namespace CnoEvil.Core
         private static bool s_helloSent;
         private static bool s_welcomed;
         private static bool s_hostModActive;
+        private static bool s_hostStationsUsable;
         private static float s_helloTime;
         private static bool s_inertLogged;
         private static bool s_rejected;
@@ -211,6 +213,15 @@ namespace CnoEvil.Core
         public static bool HasClientsWithoutMod
         {
             get { return s_unmoddedSince.Count > 0; }
+        }
+
+        /// <summary>
+        /// The countermeasure stations that the mod adds exist on every computer of the session. A mirror client follows
+        /// the host, which knows all players: vanilla sends the station index to every computer (A-075).
+        /// </summary>
+        public static bool ModStationsUsable
+        {
+            get { return NetLogic.StationsUsable(s_role, HasClientsWithoutMod, s_hostStationsUsable); }
         }
 
         public static bool IsServerActive
@@ -337,7 +348,8 @@ namespace CnoEvil.Core
         {
             try
             {
-                NetworkManagerNuclearOption nm = NetworkManagerNuclearOption.i;
+                // .i logs an error while the manager is still loading, IsLoaded does not
+                NetworkManagerNuclearOption nm = NetworkManagerNuclearOption.IsLoaded ? NetworkManagerNuclearOption.i : null;
                 NetworkServer server = (nm != null) ? nm.Server : null;
                 NetworkClient client = (nm != null) ? nm.Client : null;
 
@@ -439,16 +451,18 @@ namespace CnoEvil.Core
 
             // The clients follow the host mod switch (F10), so all computers run the same rules
             bool hostActive = CnoEvilConfig.ModEnabled.Value;
-            if (hostActive != s_lastSentHostModActive && s_peers.Count > 0)
+            bool stations = !HasClientsWithoutMod;
+            if ((hostActive != s_lastSentHostModActive || stations != s_lastSentStationsUsable) && s_peers.Count > 0)
             {
                 for (int i = 0; i < s_peers.Count; i++)
                 {
                     PooledNetworkWriter w = Begin(NetKind.HostState);
-                    w.WriteBooleanExtension(hostActive);
+                    NetLogic.WriteHostState(w, hostActive, stations);
                     Send(s_peers[i].Connection, w, Channel.Reliable);
                 }
             }
             s_lastSentHostModActive = hostActive;
+            s_lastSentStationsUsable = stations;
         }
 
         private static void RefreshPeers(NetworkServer server)
@@ -539,7 +553,7 @@ namespace CnoEvil.Core
                 if (since >= 0.0f && now - since > HelloGraceSeconds)
                 {
                     s_unmoddedSince[conn] = -1.0f;
-                    CnoEvilPlugin.Log.LogWarning(string.Format("[CNO-EVIL] Player {0} does not run CNO-EVIL protocol {1}. All players must use the same CNO-EVIL version; that player sees vanilla sensors only.",
+                    CnoEvilPlugin.Log.LogWarning(string.Format("[CNO-EVIL] Player {0} does not run the same CNO-EVIL build (protocol {1}). All players must use the same CNO-EVIL version; that player sees vanilla sensors only.",
                         conn, Protocol));
                 }
             }
@@ -600,11 +614,23 @@ namespace CnoEvil.Core
         private static void OnHello(INetworkPlayer player, NetworkReader r)
         {
             if (player == null) return;
-            ushort protocol = r.ReadUInt16();
-            if (protocol != Protocol)
+            ushort protocol;
+            uint keyHash;
+            NetLogic.ReadHello(r, Protocol, out protocol, out keyHash);
+            HelloResult result = NetLogic.CheckHello(protocol, keyHash, Protocol, ConfigSync.KeyHash);
+            if (result == HelloResult.OtherProtocol)
             {
                 NetStats.Drop(NetDrop.Protocol);
                 CnoEvilPlugin.Log.LogWarning(string.Format("[CNO-EVIL] A client uses mod protocol {0}, the host uses {1}. That client runs without the mod.", protocol, Protocol));
+                return;
+            }
+            if (result == HelloResult.OtherSettings)
+            {
+                // That client turns its mod off, so it is a player without the mod here: vanilla RPCs, no mod stations
+                // (A-074). The Welcome tells it the reason.
+                NetStats.Drop(NetDrop.KeyHash);
+                CnoEvilPlugin.Log.LogWarning("[CNO-EVIL] A client uses another CNO-EVIL build (settings list differs). That client runs without the mod.");
+                SendWelcome(player);
                 return;
             }
 
@@ -623,15 +649,20 @@ namespace CnoEvil.Core
             }
             s_nextPeerRefresh = 0.0f;
 
-            PooledNetworkWriter w = Begin(NetKind.Welcome);
-            w.WriteUInt16(Protocol);
-            w.WriteBooleanExtension(CnoEvilConfig.ModEnabled.Value);
-            w.WriteUInt32(ConfigSync.KeyHash);
-            Send(player, w, Channel.Reliable);
+            SendWelcome(player);
             // The client runs the mod only after these values arrive (same reliable channel, after Welcome)
             ConfigSync.SendTo(player);
             CountermeasureSync.SendAllTo(player);
             CnoEvilPlugin.Log.LogInfo("[CNO-EVIL] A client with the mod joined.");
+        }
+
+        private static void SendWelcome(INetworkPlayer player)
+        {
+            PooledNetworkWriter w = Begin(NetKind.Welcome);
+            w.WriteUInt16(Protocol);
+            NetLogic.WriteHostState(w, CnoEvilConfig.ModEnabled.Value, !HasClientsWithoutMod);
+            w.WriteUInt32(ConfigSync.KeyHash);
+            Send(player, w, Channel.Reliable);
         }
 
         private static void OnResync(INetworkPlayer player)
@@ -671,7 +702,7 @@ namespace CnoEvil.Core
             if (!s_helloSent && client.Player != null && client.Player.IsAuthenticated)
             {
                 PooledNetworkWriter w = Begin(NetKind.Hello);
-                w.WriteUInt16(Protocol);
+                NetLogic.WriteHello(w, Protocol, ConfigSync.KeyHash);
                 SendToServer(w, Channel.Reliable);
                 s_helloSent = true;
                 s_helloTime = Time.unscaledTime;
@@ -718,7 +749,9 @@ namespace CnoEvil.Core
                         EvilLog.Write(LogCat.Net, "client: Welcome with protocol {0} ignored, this computer uses {1}", protocol, Protocol);
                         return;
                     }
-                    bool hostModActive = r.ReadBooleanExtension();
+                    bool hostModActive;
+                    bool stationsUsable;
+                    NetLogic.ReadHostState(r, out hostModActive, out stationsUsable);
                     uint keyHash = r.ReadUInt32();
                     EvilLog.Write(LogCat.Net, "client: Welcome from the host, host mod {0}, settings key hash {1:X8} (this computer {2:X8})",
                         hostModActive ? "on" : "off", keyHash, ConfigSync.KeyHash);
@@ -731,6 +764,7 @@ namespace CnoEvil.Core
                         return;
                     }
                     s_hostModActive = hostModActive;
+                    s_hostStationsUsable = stationsUsable;
                     s_welcomed = true;
                     SetRole(NetRole.Mirror);
                     if (ClientWelcomed != null) ClientWelcomed();
@@ -749,9 +783,13 @@ namespace CnoEvil.Core
                 }
                 if (kind == (byte)NetKind.HostState)
                 {
-                    bool active = r.ReadBooleanExtension();
+                    bool active;
+                    bool stationsUsable;
+                    NetLogic.ReadHostState(r, out active, out stationsUsable);
                     if (active != s_hostModActive) EvilLog.Write(LogCat.Net, "client: host mod switched {0}", active ? "on" : "off");
+                    if (stationsUsable != s_hostStationsUsable) EvilLog.Write(LogCat.Net, "client: mod countermeasure stations {0}", stationsUsable ? "usable" : "blocked (a player without the mod)");
                     s_hostModActive = active;
+                    s_hostStationsUsable = stationsUsable;
                     SetRole(NetRole.Mirror);
                     return;
                 }
@@ -818,6 +856,8 @@ namespace CnoEvil.Core
             s_helloSent = false;
             s_welcomed = false;
             s_hostModActive = false;
+            s_hostStationsUsable = false;
+            s_inertLogged = false;
             s_helloTime = 0.0f;
             s_rejected = false;
             s_resyncAt = -1.0f;

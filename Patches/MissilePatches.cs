@@ -37,6 +37,7 @@ namespace CnoEvil.Patches
             int id = missile.GetInstanceID();
             ARHSeeker_GetRadarReturn_Patch.ClearCoastTimer(id);
             SARHSeeker_GetTrackingStrength_Patch.ClearCoastTimer(id);
+            RadarHeight.Forget(id);
 
             // Deregister from allied Datalink surveillance network
             DatalinkNetwork.DeregisterMissile(missile);
@@ -73,6 +74,7 @@ namespace CnoEvil.Patches
         ///    CEP = sqrt(track CEP^2 + vanilla round CEP^2) (Gaussian miss, half of the rounds inside the CEP); in memory the
         ///    track CEP includes the expected drift and fix error (SeekerDispersionHelper.PredictLaunchCep).
         /// SARH, laser and IR seekers home on the illumination, the spot or the heat source: rule 1 only.
+        /// An IR missile with a datalink midcourse (AAM-98i) flies to the datum first: both rules (ADR-101).
         /// Unguided weapons and other targets (trucks, tanks, buildings): vanilla rules.
         /// No faction or no track on a tracked target: hold fire.
         /// SARH at any target (missiles included): the launcher's radar transmits, is not jammed or on a decoy, and holds
@@ -123,16 +125,16 @@ namespace CnoEvil.Patches
             if (!ThreatClassification.IsTrackedThreat(target, hq)) return true;
 
             TriangulationTrack track;
-            if (!RWRTriangulationProcessor.TryPeekTrack(hq, target, out track) || track == null)
+            bool hasTrack = RWRTriangulationProcessor.TryPeekTrack(hq, target, out track) && track != null;
+            float quality = hasTrack ? track.TrackingQuality : 0.0f;
+            reason = AiLogic.TrackHold(hasTrack, quality, MinLaunchQuality);
+            if (reason != null)
             {
-                reason = "no track";
-                return false;
-            }
-            if (track.TrackingQuality < MinLaunchQuality)
-            {
-                reason = "Q too low";
-                value = track.TrackingQuality;
-                limit = MinLaunchQuality;
+                if (hasTrack)
+                {
+                    value = quality;
+                    limit = MinLaunchQuality;
+                }
                 return false;
             }
             if (MunitionCatalog.IgnoresDatum(p)) return true;
@@ -140,11 +142,9 @@ namespace CnoEvil.Patches
             float launchDistance = (launcher != null) ? Vector3.Distance(launcher.transform.position, target.transform.position) : 0.0f;
             float trackCep = SeekerDispersionHelper.PredictLaunchCep(track, target, launchDistance);
             float cep = Mathf.Sqrt(trackCep * trackCep + p.RoundCep * p.RoundCep);
-            if (cep <= 0.0f) return true;
-
-            float basket = Mathf.Max(MunitionCatalog.GetAcquisitionRadius(p, target, target.RCS), p.LethalRadius);
-            float hitProbability = TrackUncertaintyCalculator.HitProbability(basket, cep);
-            if (hitProbability >= MinLaunchHitProbability) return true;
+            float basket = Mathf.Max(MunitionCatalog.GetAcquisitionRadius(p, target, PhysRadarTarget.RcsToward(target, launcher)), p.LethalRadius);
+            float hitProbability;
+            if (AiLogic.HitsOftenEnough(basket, cep, MinLaunchHitProbability, out hitProbability)) return true;
             reason = "hit probability too low";
             value = hitProbability;
             limit = MinLaunchHitProbability;
@@ -166,7 +166,7 @@ namespace CnoEvil.Patches
             Vector3 radarPos = (scan != null) ? scan.position : radar.transform.position;
             Vector3 targetPos = target.transform.position;
             bool byCurvature;
-            if (RadarPhysics.IsRadarPathBlocked(radarPos, targetPos, Mathf.Max(5.0f, target.maxRadius * 1.5f), false, out byCurvature))
+            if (RadarPhysics.IsRadarPathBlocked(radarPos, ShipRadarReturn.PathPoint(target), Mathf.Max(5.0f, target.maxRadius * 1.5f), false, out byCurvature))
                 return false;
             float snrDb;
             return SARHSeeker_GetTrackingStrength_Patch.IlluminatorHoldsTrack(radar, target, radarPos,
@@ -261,36 +261,13 @@ namespace CnoEvil.Patches
     }
 
     /// <summary>
-    /// Turret target choice: a turret skips a candidate that none of its stations may fire at, so it does not hold
-    /// a target it cannot engage. A station with an unguided weapon always passes.
+    /// Turret target choice: a station whose weapon may not fire at the candidate scores 0, so the turret does not hold a
+    /// target that it cannot engage. Each station is judged by its own weapon: a turret with a gun and a missile uses the
+    /// gun while the missile is held (A-070).
     /// </summary>
     [HarmonyPatch(typeof(Turret), "AssessTargetPriority")]
     public static class Turret_AssessTargetPriority_Patch
     {
-        [HarmonyPrefix]
-        public static bool Prefix(Unit targetCandidate, Unit ___attachedUnit, WeaponStation[] ___weaponStations)
-        {
-            try
-            {
-                if (!AIDoctrine.AppliesTo(___attachedUnit)) return true;
-                if (targetCandidate == null || ___weaponStations == null || ___weaponStations.Length == 0) return true;
-
-                FactionHQ hq = ___attachedUnit.NetworkHQ;
-                for (int i = 0; i < ___weaponStations.Length; i++)
-                {
-                    WeaponStation st = ___weaponStations[i];
-                    if (st == null || st.WeaponInfo == null) return true;
-                    if (AIDoctrine.MeetsLaunchDoctrine(hq, ___attachedUnit, targetCandidate, st.WeaponInfo)) return true;
-                }
-                return false;
-            }
-            catch (Exception ex)
-            {
-                PatchErrorLog.Once("Turret_AssessTargetPriority_Patch", ex);
-                return true;
-            }
-        }
-
         /// <summary>
         /// A defensive-only turret (CIWS) engages a missile when the missile flies at its own unit
         /// (MissileThreatInference), not when the true target ID is its own.
@@ -298,13 +275,15 @@ namespace CnoEvil.Patches
         [HarmonyTranspiler]
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            return PerceivedMissileTarget.ReplaceTargetId(instructions, "Turret_AssessTargetPriority_Patch");
+            return FireControlDoctrineHelper.ReplaceAnalyzeTarget(
+                PerceivedMissileTarget.ReplaceTargetId(instructions, "Turret_AssessTargetPriority_Patch"),
+                "Turret_AssessTargetPriority_Patch");
         }
     }
 
     /// <summary>
-    /// Shared doctrine gate for FireControl target evaluation (SAM turret distribution and strategic/salvo planning).
-    /// Replaces CombatAI.AnalyzeTarget calls inside FireControl so targets failing AIDoctrine.MeetsLaunchDoctrine
+    /// Shared doctrine gate for the target evaluation of Turret and FireControl (SAM turret distribution and strategic/salvo
+    /// planning). Replaces their CombatAI.AnalyzeTarget calls so targets failing AIDoctrine.MeetsLaunchDoctrine
     /// score 0 and are skipped before turrets hold them or strategic launchers deploy.
     /// </summary>
     internal static class FireControlDoctrineHelper
@@ -327,6 +306,10 @@ namespace CnoEvil.Patches
             float targetDistance,
             float maxRangeMultiplier)
         {
+            // The cheap vanilla score first: the doctrine casts rays, and the callers use only a score above 0 (A-101)
+            OpportunityThreat score = CombatAI.AnalyzeTarget(weaponStation, analyzer, trackingInfo, out waitingForAlliedAttacks,
+                armorTierOptimism, targetDistance, maxRangeMultiplier);
+            if (!AiLogic.NeedsDoctrine(score.opportunity)) return score;
             try
             {
                 Unit target;
@@ -345,14 +328,14 @@ namespace CnoEvil.Patches
             {
                 PatchErrorLog.Once("FireControlDoctrineHelper.AnalyzeTarget", ex);
             }
-            return CombatAI.AnalyzeTarget(weaponStation, analyzer, trackingInfo, out waitingForAlliedAttacks,
-                armorTierOptimism, targetDistance, maxRangeMultiplier);
+            return score;
         }
     }
 
     /// <summary>
     /// FireControl turret assignment: skip targets that fail AIDoctrine so radar-linked SAM batteries do not hold
-    /// blocked targets on turrets instead of switching to engageable ones.
+    /// blocked targets on turrets instead of switching to engageable ones. The targets are sorted from the highest score:
+    /// vanilla sorts from the lowest, so with more targets than turrets the most important ones got no turret (A-073).
     /// </summary>
     [HarmonyPatch(typeof(FireControl), "DistributeTurretTargets")]
     public static class FireControl_DistributeTurretTargets_Patch
@@ -360,7 +343,24 @@ namespace CnoEvil.Patches
         [HarmonyTranspiler]
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            return FireControlDoctrineHelper.ReplaceAnalyzeTarget(instructions, "FireControl_DistributeTurretTargets_Patch");
+            Type scored = AccessTools.Inner(typeof(FireControl), "ScoredTarget");
+            System.Reflection.MethodInfo sort = null;
+            System.Reflection.MethodInfo replacement = null;
+            if (scored != null)
+            {
+                Type comparison = typeof(Comparison<>).MakeGenericType(scored);
+                sort = AccessTools.Method(typeof(List<>).MakeGenericType(scored), "Sort", new Type[] { comparison });
+                replacement = AccessTools.Method(typeof(FireControl_DistributeTurretTargets_Patch), "SortHighestFirst").MakeGenericMethod(scored);
+            }
+            return PerceivedMissileTarget.Replace(
+                FireControlDoctrineHelper.ReplaceAnalyzeTarget(instructions, "FireControl_DistributeTurretTargets_Patch"),
+                sort, replacement, "FireControl_DistributeTurretTargets_Patch: target sort not found, vanilla order kept");
+        }
+
+        // The same stack as List<T>.Sort(Comparison<T>). While the mod is off: the vanilla order
+        public static void SortHighestFirst<T>(List<T> targets, Comparison<T> comparison)
+        {
+            AiLogic.Sort(targets, comparison, CnoEvilConfig.IsModActive);
         }
     }
 
@@ -483,7 +483,7 @@ namespace CnoEvil.Patches
                     return;
                 }
 
-                float allowed = MunitionCatalog.GetAcceptableAimError(___currentWeaponInfo, ___currentTarget);
+                float allowed = MunitionCatalog.GetAcceptableAimError(___currentWeaponInfo, ___currentTarget, ___aircraft);
                 ___targetAccurate = error <= allowed;
             }
             catch (Exception ex)

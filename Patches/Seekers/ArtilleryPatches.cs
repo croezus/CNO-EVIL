@@ -54,6 +54,7 @@ namespace CnoEvil.Patches
         public static void Postfix(
             InertialSeekerShell __instance,
             bool ___useDatalink,
+            bool ___useLaser,
             Missile ___missile,
             Unit ___targetUnit,
             ref GlobalPosition ___knownPos,
@@ -63,6 +64,11 @@ namespace CnoEvil.Patches
             try
             {
                 if (!SeekerDispersionHelper.ShouldRun(__instance, ___missile) || !___useDatalink) return;
+
+                // Laser-guided round (155 mm, MLRS) on a target its faction lases: the vanilla datum has no track error
+                // (A-045). The track itself does not read the lased state (ADR-86).
+                if (___useLaser && ___targetUnit != null && ___missile.NetworkHQ != null &&
+                    ___missile.NetworkHQ.IsTargetLased(___targetUnit)) return;
 
                 SeekerDispersionHelper.CorrectDatum(___missile, ___targetUnit, ref ___knownPos, ref ___knownVel, __state, true);
             }
@@ -75,8 +81,8 @@ namespace CnoEvil.Patches
 
     /// <summary>
     /// Ballistic missile (Piledriver TBM) impact point at launch: for a target the mod guides, the faction track +
-    /// dispersion, else the launcher aimpoint + dispersion. At a map point without a target, the aimpoint
-    /// (vanilla replaces it with a point 100 km ahead). The flight (SetTrajectory, burn, re-entry) stays vanilla.
+    /// dispersion, else the vanilla target position + dispersion. Without a target, the aimpoint of the launch
+    /// (vanilla 0.35: 100 km ahead of the launcher). The flight (SetTrajectory, burn, re-entry) stays vanilla.
     /// </summary>
     [HarmonyPatch(typeof(BallisticMissileGuidance), "Initialize", new Type[] { typeof(Unit), typeof(GlobalPosition) })]
     public static class BallisticMissileGuidance_Initialize_Patch
@@ -100,28 +106,15 @@ namespace CnoEvil.Patches
                 Unit t = (target != null && !target.disabled) ? target : SeekerDispersionHelper.GetTargetForMissile(___missile);
                 if (t != null)
                 {
+                    // Without a track: the vanilla target position + dispersion. The aimpoint argument is never the target:
+                    // Missile.LocalStart passes the point 100 km ahead of the launcher (A-043).
                     if (!SeekerDispersionHelper.IsModGuided(___missile, t)) return;
-
-                    GlobalPosition known;
-                    Vector3 knownVel;
-                    if (SeekerDispersionHelper.TryGetDatalinkTargetState(___missile, t, out known, out knownVel))
-                    {
-                        ___knownPos = known;
-                        ___knownVel = Vector3.ClampMagnitude(knownVel, ___maxTargetSpeed);
-                    }
-                    else
-                    {
-                        Vector3 disp = SeekerDispersionHelper.GetDispersionForMissile(___missile, t);
-                        Vector3 local = ((aimpoint != default(GlobalPosition)) ? aimpoint : ___knownPos).ToLocalPosition();
-                        local.x += disp.x;
-                        local.z += disp.z;
-                        ___knownPos = local.ToGlobalPosition();
-                        ___knownVel = Vector3.zero;
-                    }
+                    SeekerDispersionHelper.ApplyLaunchDatum(___missile, t, ref ___knownPos, ref ___knownVel);
+                    ___knownVel = Vector3.ClampMagnitude(___knownVel, ___maxTargetSpeed);
                     return;
                 }
 
-                // Map point without a target: vanilla ignores the aimpoint and flies 100 km ahead
+                // No target: fly to the aimpoint of the launch
                 if (aimpoint != default(GlobalPosition))
                 {
                     ___knownPos = aimpoint;

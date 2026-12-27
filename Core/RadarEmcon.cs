@@ -11,7 +11,8 @@ namespace CnoEvil.Core
     /// <summary>
     /// AI emission control against anti-radiation missiles (ADR-74). An AI radar (air defense, ship, radar site, AI
     /// aircraft) stops transmission when its knowledge shows an ARM that flies at it inside AIRadarShutdownRange_m:
-    /// - ground and ship radars: the faction missile picture (MissilePicture, faction radars, dead reckoning);
+    /// - ground and ship radars: the faction missile picture (MissilePicture, faction radars, dead reckoning); with
+    ///   EnableAlliedDatalink off only the missiles that the radar itself detects (A-066);
     /// - AI aircraft: the missile warning model of the aircraft (MAWS, own radar, faction picture).
     /// "Flies at it": closest approach of the known path (3D or horizontal) within AIRadarShutdownMissDistance_m.
     /// After a reaction delay of 0.5 to 2 s the radar goes off until the estimated impact time plus
@@ -20,7 +21,8 @@ namespace CnoEvil.Core
     /// switch-off; after that cap the radar transmits for at least LockoutSeconds.
     /// The ARM seeker then flies to its datum with the launch miss (ARMSeeker_EmitterLoss_Patch). A mobile ground vehicle
     /// also drives away from that datum (RadarRelocation, ADR-78).
-    /// ADR-84: an ARM launched at a radar (ADR-82 hold) threatens only that radar, so neighbouring air defense stays on
+    /// ADR-100: an AI aircraft with more than one radar switches all of them off and on together.
+    /// ADR-84: an ARM launched at a radar (ADR-82 hold) threatens only that radar and the radars of the same ship or aircraft, so neighbouring air defense stays on
     /// and helps; surface radars assess the whole salvo (ArmInterceptAssessor.AssessSalvo); a silent radar transmits
     /// again 1.5 s after every ARM that silenced it is gone.
     /// Host only. Only radars that this class switched off are switched on again (also when the mod or the option
@@ -52,6 +54,8 @@ namespace CnoEvil.Core
             // ADR-84: the ARMs that silenced the radar; when all are gone the radar transmits again early
             public readonly List<Missile> Causes = new List<Missile>();
             public float CausesGoneSince = -1.0f;
+            // ADR-100: the other radars of the aircraft that went off together with this one
+            public readonly List<Radar> Others = new List<Radar>();
         }
 
         // ADR-84: seconds after the last ARM that silenced a radar is gone (impact, shot down) before it transmits again
@@ -66,6 +70,7 @@ namespace CnoEvil.Core
         private static readonly Dictionary<Radar, State> s_states = new Dictionary<Radar, State>();
         private static readonly HashSet<Radar> s_seen = new HashSet<Radar>();
         private static readonly List<Radar> s_remove = new List<Radar>();
+        private static readonly List<State> s_unseen = new List<State>();
         private static readonly List<Unit> s_silencedUnits = new List<Unit>();
         private static float s_nextTick;
         private static bool s_silencedDirty;
@@ -88,7 +93,8 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
-        /// Ground and ship units whose radar this class holds off (for RadarEmissionSync).
+        /// Ground and ship units whose main radar (Unit.radar) this class holds off (for RadarEmissionSync). Another radar
+        /// of a ship does not count: Unit.HasRadarEmission reads only the main radar (A-076).
         /// </summary>
         public static List<Unit> SilencedSurfaceUnits
         {
@@ -156,6 +162,7 @@ namespace CnoEvil.Core
                     }
                     EvaluateUnitRadar(u.radar as Radar, u, armInFlight, now);
                 }
+                EvaluateUnseen(armInFlight, now);
                 RebuildSilencedList();
             }
             catch (Exception ex)
@@ -164,12 +171,44 @@ namespace CnoEvil.Core
             }
         }
 
+        /// <summary>
+        /// Radars with a state that the unit loop did not reach: vanilla clears or replaces Unit.radar (Turret.SetStowed,
+        /// SearchForRadar, RegisterTargetDetector). Without this a radar that EMCON holds off stays off (A-067).
+        /// </summary>
+        private static void EvaluateUnseen(bool armInFlight, float now)
+        {
+            if (s_states.Count == 0) return;
+            s_unseen.Clear();
+            foreach (KeyValuePair<Radar, State> kv in s_states)
+            {
+                if (!s_seen.Contains(kv.Key)) s_unseen.Add(kv.Value);
+            }
+            for (int i = 0; i < s_unseen.Count; i++) EvaluateUnitRadar(s_unseen[i].Radar, s_unseen[i].Unit, armInFlight, now);
+            s_unseen.Clear();
+        }
+
+        /// <summary>
+        /// Ends the control of one radar and switches it on again if EMCON holds it off.
+        /// </summary>
+        private static void Release(Radar radar, string why)
+        {
+            State state;
+            if (!s_states.TryGetValue(radar, out state)) return;
+            if (state.Off) SwitchOn(state, why);
+            s_states.Remove(radar);
+        }
+
         private static void EvaluateUnitRadar(Radar radar, Unit u, bool armInFlight, float now)
         {
             if (radar == null || !s_seen.Add(radar)) return;
             Unit owner = radar.GetAttachedUnit();
             if (owner == null) owner = u;
-            if (IsHumanControlled(owner)) return;
+            if (IsHumanControlled(owner))
+            {
+                // A player took the aircraft while its radar was held off (A-067)
+                Release(radar, "player control");
+                return;
+            }
 
             State state;
             s_states.TryGetValue(radar, out state);
@@ -181,7 +220,11 @@ namespace CnoEvil.Core
         {
             if (!radar.IsOperational())
             {
-                if (state != null) s_states.Remove(radar);
+                if (state != null)
+                {
+                    s_states.Remove(radar);
+                    RestoreAircraftSwitch(state);
+                }
                 return;
             }
 
@@ -193,33 +236,20 @@ namespace CnoEvil.Core
 
             if (state != null && state.Off)
             {
-                float cap = state.OffSince + maxOff;
                 if (threat)
                 {
-                    state.OffUntil = Mathf.Min(cap, Mathf.Max(state.OffUntil, now + timeToGo + margin));
+                    state.OffUntil = AiLogic.ExtendOff(now, state.OffSince, state.OffUntil, maxOff, timeToGo, margin);
                     AddCauses(state);
                 }
                 // ADR-84: every ARM that silenced the radar has hit or was shot down: transmit again, no lockout
-                if (AllCausesGone(state))
-                {
-                    if (state.CausesGoneSince < 0.0f) state.CausesGoneSince = now;
-                    else if (now - state.CausesGoneSince >= CausesGoneDelay && now < state.OffUntil)
-                    {
-                        SwitchOn(state, "ARM gone");
-                        state.LockoutUntil = 0.0f;
-                        return;
-                    }
-                }
-                else
-                {
-                    state.CausesGoneSince = -1.0f;
-                }
-                if (now >= state.OffUntil)
-                {
-                    bool capped = now >= cap - 0.01f;
-                    SwitchOn(state, capped ? "max off time" : "estimated impact passed");
-                    state.LockoutUntil = capped ? now + LockoutSeconds : 0.0f;
-                }
+                if (!AllCausesGone(state)) state.CausesGoneSince = -1.0f;
+                else if (state.CausesGoneSince < 0.0f) state.CausesGoneSince = now;
+
+                AiLogic.EmconStep step = AiLogic.OffStep(now, state.OffSince, state.OffUntil, maxOff, state.CausesGoneSince, CausesGoneDelay);
+                if (step == AiLogic.EmconStep.StayOff) return;
+                bool capped = step == AiLogic.EmconStep.MaxOffTime;
+                SwitchOn(state, capped ? "max off time" : (step == AiLogic.EmconStep.ArmGone ? "ARM gone" : "estimated impact passed"));
+                state.LockoutUntil = capped ? now + LockoutSeconds : 0.0f;
                 return;
             }
 
@@ -338,10 +368,58 @@ namespace CnoEvil.Core
             }
         }
 
+        /// <summary>
+        /// The radar that EMCON held off is destroyed. An aircraft with more radars (baanish.centurion) has one switch for
+        /// all of them, so the switch goes on again; without this the other radars stay off for good (A-090).
+        /// </summary>
+        private static void RestoreAircraftSwitch(State state)
+        {
+            Aircraft aircraft = state.Aircraft;
+            if (!state.Off || aircraft == null || aircraft.disabled) return;
+            state.Off = false;
+            Radar other = aircraft.radar as Radar;
+            State otherState;
+            if (other != null && s_states.TryGetValue(other, out otherState) && otherState.Off)
+            {
+                // The aircraft stays silent; that state now switches the other radars on
+                for (int i = 0; i < state.Others.Count; i++)
+                {
+                    if (!otherState.Others.Contains(state.Others[i])) otherState.Others.Add(state.Others[i]);
+                }
+                state.Others.Clear();
+                return;
+            }
+            try
+            {
+                SwitchOnOtherRadars(state);
+                CenturionCompat.SyncMaster(aircraft, true);
+                // Vanilla reads Aircraft.radar in the RPC without a null test
+                if (other != null && other.IsOperational() && s_rpcToggleRadar != null)
+                {
+                    s_rpcToggleRadar(aircraft, true);
+                    other.activated = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                PatchErrorLog.Once("RadarEmcon.RestoreAircraftSwitch", ex);
+            }
+            if (EvilLog.On(LogCat.AI))
+            {
+                EvilLog.Write(LogCat.AI, "EMCON {0}: radar destroyed while off, radar switch on", EvilLog.Name(aircraft));
+            }
+        }
+
         private static void SetEmission(State state, bool on)
         {
             Radar radar = state.Radar;
             if ((object)radar == null || radar == null) return;
+            if (state.Aircraft != null)
+            {
+                // Before the vanilla switch: a plugin can change the other radars with it
+                if (on) SwitchOnOtherRadars(state);
+                else SwitchOffOtherRadars(state);
+            }
             if (state.Aircraft != null && s_rpcToggleRadar != null)
             {
                 // Vanilla ClientRpc: sets the flag on every client; a dedicated host does not run it locally
@@ -360,6 +438,34 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
+        /// Vanilla switches only Unit.radar. An aircraft with a second radar (FS-3) would still transmit (ADR-100). Only
+        /// the radars that transmit now are kept in the state. Called on a switch only.
+        /// </summary>
+        private static void SwitchOffOtherRadars(State state)
+        {
+            state.Others.Clear();
+            Radar[] radars = state.Aircraft.GetComponentsInChildren<Radar>(true);
+            for (int i = 0; i < radars.Length; i++)
+            {
+                Radar other = radars[i];
+                // Cargo on the aircraft has its own unit
+                if (other == state.Radar || !other.activated || other.GetAttachedUnit() != state.Aircraft) continue;
+                other.activated = false;
+                if (other.detectedTargets != null) other.detectedTargets.Clear();
+                state.Others.Add(other);
+            }
+        }
+
+        private static void SwitchOnOtherRadars(State state)
+        {
+            for (int i = 0; i < state.Others.Count; i++)
+            {
+                if (state.Others[i] != null) state.Others[i].activated = true;
+            }
+            state.Others.Clear();
+        }
+
+        /// <summary>
         /// Known ARMs that fly at this radar inside the shutdown range, into s_threats; the nearest (by time to its
         /// closest approach) comes out. ADR-84: an ARM launched at a radar that holds it (ADR-82,
         /// ArmActivationGate.HoldsDesignated) threatens only that radar; a free-search ARM threatens every radar near its
@@ -373,7 +479,7 @@ namespace CnoEvil.Core
             s_threats.Clear();
             Transform scan = radar.GetScanPoint();
             Vector3 radarPos = scan != null ? scan.position : radar.transform.position;
-            Vector3 radarVel = radar.GetVelocity();
+            Vector3 radarVel = RadarPhysics.GetRadarVelocity(radar);
             float range = CnoEvilConfig.AIRadarShutdownRange_m.Value;
             float miss = Mathf.Max(0.0f, CnoEvilConfig.AIRadarShutdownMissDistance_m.Value);
             float best = float.MaxValue;
@@ -388,7 +494,20 @@ namespace CnoEvil.Core
                     MissileWarningModel.Warning w = kv.Value;
                     if (kv.Key == null || kv.Key.disabled || !w.HasKinematics || now - w.LastKnown > WarningMaxAge) continue;
                     if (!IsArm(kv.Key)) continue;
-                    ConsiderThreat(kv.Key, w.Position, w.Velocity, radar, radarPos, radarVel, range, miss, ref best, ref armPos, ref armVel);
+                    ConsiderThreat(kv.Key, w.Position.ToLocalPosition(), w.Velocity, radar, radarPos, radarVel, range, miss, ref best, ref armPos, ref armVel);
+                }
+            }
+            else if (!CnoEvilConfig.EnableAlliedDatalink.Value)
+            {
+                // No datalink, no faction picture: only the contacts of this radar (A-066)
+                List<Unit> contacts = radar.activated ? radar.detectedTargets : null;
+                if (contacts == null) return false;
+                FactionHQ hq = DatalinkNetwork.GetUnitFactionHQ(owner);
+                for (int i = 0; i < contacts.Count; i++)
+                {
+                    Missile m = contacts[i] as Missile;
+                    if (m == null || m.disabled || m.rb == null || m.NetworkHQ == hq || !IsArm(m)) continue;
+                    ConsiderThreat(m, m.transform.position, m.rb.linearVelocity, radar, radarPos, radarVel, range, miss, ref best, ref armPos, ref armVel);
                 }
             }
             else
@@ -435,8 +554,8 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
-        /// 1 = the ARM was launched at this radar and holds it (ADR-82), -1 = it holds another radar (also a destroyed one:
-        /// it then flies to its datum), 0 = free search (no designation, hold option off, or a seeker of another mod).
+        /// 1 = the ARM was launched at this radar and holds it (ADR-82), or at a radar of the same ship or aircraft; -1 = it holds another
+        /// radar (also a destroyed one: it then flies to its datum); 0 = free search (no designation, hold option off, or a seeker of another mod).
         /// </summary>
         private static int DesignationFor(Missile m, Radar radar)
         {
@@ -444,7 +563,17 @@ namespace CnoEvil.Core
             if (seeker == null) return 0;
             Radar designated;
             if (!ArmActivationGate.HoldsDesignated(seeker, out designated)) return 0;
-            return ReferenceEquals(designated, radar) ? 1 : -1;
+            // A destroyed radar still knows its unit
+            Unit carrier = designated.GetAttachedUnit();
+            return AiLogic.ArmDesignation(ReferenceEquals(designated, radar), HasOneEmissionControl(carrier) && radar.GetAttachedUnit() == carrier);
+        }
+
+        /// <summary>
+        /// The radars of a ship and of an aircraft are on one target: an ARM at one of them threatens all (A-048, ADR-100).
+        /// </summary>
+        private static bool HasOneEmissionControl(Unit carrier)
+        {
+            return carrier != null && (carrier is Ship || carrier is Aircraft);
         }
 
         /// <summary>
@@ -514,7 +643,7 @@ namespace CnoEvil.Core
         {
             MunitionProfile p = MunitionCatalog.Get(m);
             if (p.Kind == SeekerKind.AntiRadiation) return true;
-            return p.Kind == SeekerKind.OtherHoming && p.SeekerType == "ARM";
+            return p.Kind == SeekerKind.OtherHoming && SeekerLogic.IsArmType(p.SeekerType);
         }
 
         // Cheap gate only (no knowledge): skip the unit loop while no ARM flies
@@ -546,8 +675,11 @@ namespace CnoEvil.Core
             for (int i = 0; i < s_remove.Count; i++)
             {
                 State st;
-                if (s_states.TryGetValue(s_remove[i], out st) && st.Off && st.Aircraft == null) s_silencedDirty = true;
+                bool found = s_states.TryGetValue(s_remove[i], out st);
                 s_states.Remove(s_remove[i]);
+                if (!found) continue;
+                if (st.Off && st.Aircraft == null) s_silencedDirty = true;
+                RestoreAircraftSwitch(st);
             }
             s_remove.Clear();
         }
@@ -558,7 +690,7 @@ namespace CnoEvil.Core
             foreach (KeyValuePair<Radar, State> kv in s_states)
             {
                 State st = kv.Value;
-                if (st.Off && st.Aircraft == null && st.Unit != null && !s_silencedUnits.Contains(st.Unit))
+                if (st.Off && st.Aircraft == null && st.Unit != null && st.Unit.radar == kv.Key && !s_silencedUnits.Contains(st.Unit))
                 {
                     s_silencedUnits.Add(st.Unit);
                 }
@@ -573,7 +705,12 @@ namespace CnoEvil.Core
             foreach (KeyValuePair<Radar, State> kv in s_states)
             {
                 State st = kv.Value;
-                if (!st.Off || kv.Key == null) continue;
+                if (!st.Off) continue;
+                if (kv.Key == null)
+                {
+                    RestoreAircraftSwitch(st);
+                    continue;
+                }
                 try
                 {
                     SwitchOn(st, "EMCON off");
@@ -593,6 +730,7 @@ namespace CnoEvil.Core
             s_states.Clear();
             s_seen.Clear();
             s_remove.Clear();
+            s_unseen.Clear();
             s_silencedUnits.Clear();
             s_nextTick = 0.0f;
             s_silencedDirty = false;

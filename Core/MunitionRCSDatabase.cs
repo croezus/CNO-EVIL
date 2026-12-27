@@ -36,15 +36,15 @@ namespace CnoEvil.Core
         // (AAM-29 0.005 / 0.010, PAB-250 0.050 / 0.100, GPO-500 0.075 / 0.150, AGM-68 0.025 / 0.050).
         public const float CarriageToFlightRcsRatio = 0.5f;
 
-        // Database values (m², one round in flight), from the vanilla data export (0.30.2)
-        // Missiles: AAMs, rockets and small AGMs up to 300 kg are 0.01; 300-1000 kg (ARAD-116, AGM-99, AShM-300,
-        // AShM-200, ALM-C450) median 0.02; heavier (ALND-4 0.05) 0.03.
+        // Database values (m², one round in flight), estimates from the data of game 0.35.4 (Docs/Audit/Mounts.md)
+        // Missiles: up to 300 kg 0.01 (AAM-29, AAM-36, MMR-S3, IRM-S2) to 0.05 (ARAD-45); 300-1000 kg 0.008 (AGM-99), 0.02 (ARAD-116),
+        // 0.07 (Tusko-B); heavier 0.1 (Piledriver) or 0.005 (stealth cruise missiles).
         private const float SmallMissileMaxMassKg = 300.0f;
         private const float MediumMissileMaxMassKg = 1000.0f;
         private const float SmallMissileRCS = 0.01f;
         private const float MediumMissileRCS = 0.02f;
         private const float HeavyMissileRCS = 0.03f;
-        private const float GlideBombRCS = 0.01f;          // PAB-80LR, glide bomb mounts
+        private const float GlideBombRCS = 0.01f;          // Vanilla has 0.001 (PAB-80LR, GBM-500LR) and 0.1 (PAB-250LR): log mean
         private const float GenericBombRCS = 0.10f;        // Bomb without mass data
         private const float JammerPodRCS = 0.005f;         // JammingPod1 mount
         private const float GunPodRCS = 0.01f;             // 12.7 / 20 / 25 mm gun pods 0.003-0.01
@@ -229,7 +229,7 @@ namespace CnoEvil.Core
             if (s_radarSizeCache.TryGetValue(info, out rcs)) return rcs;
 
             string source;
-            if (s_flightRcsOverride.TryGetValue(info.name, out rcs))
+            if (TryGetFlightOverride(info.name, out rcs))
             {
                 source = "override";
             }
@@ -258,6 +258,26 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
+        /// Base RCS (m²) of a munition in flight: override of its WeaponInfo, else its own radarSize, else the class value.
+        /// The WeaponInfo prefab is not used: rounds of different types can share one WeaponInfo.
+        /// </summary>
+        public static float GetInFlightRCS(Missile missile, float radarSize)
+        {
+            WeaponInfo info = missile.GetWeaponInfo();
+            if (info == null) return radarSize;
+            float rcs;
+            if (TryGetFlightOverride(info.name, out rcs)) return rcs;
+            return radarSize > 0.0f ? radarSize : GetClassRCS(ClassifyWeapon(info), info.massPerRound);
+        }
+
+        /// <summary>In-flight RCS override by exact WeaponInfo asset name.</summary>
+        public static bool TryGetFlightOverride(string infoName, out float rcs)
+        {
+            rcs = 0.0f;
+            return !string.IsNullOrEmpty(infoName) && s_flightRcsOverride.TryGetValue(infoName, out rcs);
+        }
+
+        /// <summary>
         /// Carriage RCS (m²) of a weapon that has no WeaponMount (built into the airframe).
         /// Missiles and bombs: in-flight RCS x carriage ratio per round. Other built-in weapons (guns): 0, as in vanilla.
         /// </summary>
@@ -265,6 +285,12 @@ namespace CnoEvil.Core
         {
             if (!IsMunition(info) || ammo <= 0) return 0.0f;
             return GetMunitionRadarSize(info) * CarriageToFlightRcsRatio * ammo;
+        }
+
+        /// <summary>The mount holds only a gun (no missile or bomb).</summary>
+        public static bool IsGunMount(WeaponMount mount)
+        {
+            return mount != null && mount.info != null && mount.info.gun && !IsMunition(mount.info);
         }
 
         public static bool IsMunition(WeaponInfo info)

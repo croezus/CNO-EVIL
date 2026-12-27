@@ -33,6 +33,36 @@ namespace CnoEvil.Core
     /// </summary>
     public static class RadarSignalModel
     {
+        /// <summary>The echo passes the SNR threshold and the Doppler notch.</summary>
+        public static bool IsTrackValid(float snrDb, bool notchRejected)
+        {
+            return snrDb >= CnoEvilConfig.EffectiveMinSNR && !notchRejected;
+        }
+
+        /// <summary>
+        /// The radar scan needs no path check: no valid track and no held decoy. The debug telemetry (F9 / F11) continues
+        /// for display only, so the result stays "not detected" (IsDetected).
+        /// </summary>
+        public static bool StopsBeforePath(bool telemetryWanted, bool decoyHeld, bool trackValid)
+        {
+            return !telemetryWanted && !decoyHeld && !trackValid;
+        }
+
+        /// <summary>Detection result of a radar scan, the same with the debug telemetry on and off.</summary>
+        public static bool IsDetected(bool trackValid, bool masked, bool decoyCaptured)
+        {
+            return trackValid && !masked && !decoyCaptured;
+        }
+
+        /// <summary>
+        /// Echo power of a target with the two-way surface reflection factor. The factor is on the power, not on the RCS:
+        /// the radar equation has an RCS floor, which would limit the loss of a small target.
+        /// </summary>
+        public static float TargetEchoPower(float dist, float rcs, float multipathTwoWay, ref RadarSpecs specs)
+        {
+            return RadarPhysics.CalculateEchoPower(dist, rcs, ref specs) * Mathf.Max(0.0f, multipathTwoWay);
+        }
+
         /// <summary>
         /// Stand-off jamming (jamming pods) in a seeker receiver at seekerPos that looks at the target.
         /// </summary>
@@ -70,6 +100,9 @@ namespace CnoEvil.Core
             s.EcmIntensity = (radarReturn != null) ? radarReturn.GetECMIntensity() : 0.0f;
             s.JammerActive = s.EcmIntensity > 0.01f;
 
+            Unit radarUnit = radar.GetAttachedUnit();
+            float radarHeightAgl = (radarUnit != null) ? RadarHeight.Get(radarUnit) : 0.0f;
+
             // Pulse-Doppler ground clutter notch filter (widened by ECM Doppler noise)
             s.Doppler = DopplerClutterProcessor.ProcessDopplerAndClutter(
                 radarPos,
@@ -79,8 +112,9 @@ namespace CnoEvil.Core
                 CnoEvilConfig.EffectiveNotchThreshold,
                 isHeliHERM,
                 s.EcmIntensity,
-                target.radarAlt,
-                target is Ship
+                RadarHeight.Get(target),
+                target is Ship,
+                radarHeightAgl
             );
 
             // Radar range equation (cached specs from the emitter when available)
@@ -109,7 +143,7 @@ namespace CnoEvil.Core
             float multipath = RadarPhysics.MultipathTwoWay(radarPos, target, specs.WavelengthMeters, specs.AntennaGainLinear);
             s.MultipathDb = 10.0f * Mathf.Log10(Mathf.Max(1e-6f, multipath));
             float effectiveRcs = filteredRcs * multipath;
-            s.EchoPower = RadarPhysics.CalculateEchoPower(dist, effectiveRcs, ref specs);
+            s.EchoPower = TargetEchoPower(dist, filteredRcs, multipath, ref specs);
 
             if (s.JammerActive)
             {
@@ -120,7 +154,6 @@ namespace CnoEvil.Core
             }
 
             // Stand-off jamming of the radar receiver (jamming pod beams): main lobe toward the target, sidelobes elsewhere
-            Unit radarUnit = radar.GetAttachedUnit();
             s.StandoffJamPower = StandoffJamming.JamPowerAtReceiver(radarPos, targetPos - radarPos, ref specs,
                 CnoEvilConfig.EffectiveRadarSidelobeClutterDb, (radarUnit != null) ? radarUnit.NetworkHQ : null, radar.GetInstanceID());
             if (s.StandoffJamPower > 0.0f)
@@ -130,7 +163,6 @@ namespace CnoEvil.Core
             }
 
             // Ground clutter left in the target Doppler filter (main lobe in the notch, sidelobes in the clutter band)
-            float radarHeightAgl = (radarUnit != null) ? radarUnit.radarAlt : 0.0f;
             s.ClutterPower = RadarPhysics.CalculateClutterPower(dist, s.Doppler.ElevationAngleDeg, radarHeightAgl, s.Doppler.TargetHeightAgl, ref specs, s.Doppler.SeaSurfaceTarget) *
                              DopplerClutterProcessor.ClutterDopplerSuppression(ref s.Doppler, CnoEvilConfig.EffectiveRadarSidelobeClutterDb);
             s.SnrDb = RadarPhysics.CalculateSNRdB(s.EchoPower, s.NoiseFloor, s.ClutterPower, s.JammerPower);
@@ -141,7 +173,7 @@ namespace CnoEvil.Core
         /// Aspect RCS, ECM and Doppler notch of an ARH seeker against its target (before memory coast).
         /// dynamicRcs is the RCS that passes the Doppler filter.
         /// </summary>
-        public static DopplerResult EvaluateArhDoppler(Vector3 missilePos, Vector3 missileVel, Unit target, out float dynamicRcs, out float ecmIntensity)
+        public static DopplerResult EvaluateArhDoppler(Vector3 missilePos, Vector3 missileVel, float missileHeightAgl, Unit target, out float dynamicRcs, out float ecmIntensity)
         {
             Vector3 targetPos = target.transform.position;
             Vector3 targetVel = target.rb != null ? target.rb.linearVelocity : Vector3.zero;
@@ -171,8 +203,9 @@ namespace CnoEvil.Core
                 CnoEvilConfig.EffectiveNotchThreshold,
                 isHeliHERM,
                 ecmIntensity,
-                target.radarAlt,
-                target is Ship
+                RadarHeight.Get(target),
+                target is Ship,
+                missileHeightAgl
             );
 
             // Seeker SNR uses the RCS that passes the Doppler filter (HERM helicopter in the notch: rotor flash only)
@@ -189,7 +222,7 @@ namespace CnoEvil.Core
             RadarSpecs specs = RadarSpecs.CreateSeekerRadar();
 
             float noiseFloor = RadarPhysics.CalculateThermalNoiseFloor(specs.BandwidthHz, specs.NoiseFigureLinear);
-            echoPower = RadarPhysics.CalculateEchoPower(dist, dynamicRcs, ref specs) * Mathf.Max(0.0f, multipathTwoWay);
+            echoPower = TargetEchoPower(dist, dynamicRcs, multipathTwoWay, ref specs);
 
             float jammerPower = 0.0f;
             if (ecmIntensity > 0.01f)
@@ -200,7 +233,7 @@ namespace CnoEvil.Core
             float seekerHeightAgl = 0.0f;
             if (missile != null)
             {
-                seekerHeightAgl = missile.radarAlt;
+                seekerHeightAgl = RadarHeight.Get(missile);
                 jammerPower += SeekerStandoffJamPower(missile, missile.transform.position, targetPos, ref specs);
             }
 
@@ -258,7 +291,7 @@ namespace CnoEvil.Core
             {
                 Transform scan = radar.GetScanPoint();
                 Vector3 antennaPos = (scan != null) ? scan.position : radar.transform.position;
-                p *= RadarPhysics.MultipathPowerFactor(antennaPos, receiver.transform.position, receiver.radarAlt,
+                p *= RadarPhysics.MultipathPowerFactor(antennaPos, receiver.transform.position, RadarHeight.Get(receiver),
                     specs.WavelengthMeters, specs.AntennaGainLinear);
             }
             if (p <= 1e-30f) return -200.0f;

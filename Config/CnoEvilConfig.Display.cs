@@ -189,7 +189,7 @@ namespace CnoEvil.Config
             EnableHUDDetectionStatus = Bind(c, SectionHud, "EnableHUDDetectionStatus", true,
                 "Show one more line below the altitude on the HUD: the best track that a hostile faction has on your aircraft. " +
                 "ID NO: no track. ID MEM: the enemy lost contact and keeps the track in memory. ID LOW / ID MED / ID HIGH: active track, " +
-                "with the ident tiers (IdentMidQuality, IdentHighQuality; a radar contact gives HIGH). ID OPT: visual contact. " +
+                "with the ident tiers (IdentMidQuality, IdentHighQuality; the tracking quality Q alone sets the tier). ID OPT: visual contact. " +
                 "In multiplayer the host sends the value to clients that have the mod. A client on a host without the mod does not show the line. " +
                 "The line is not shown until the landing gear is retracted and locked.");
             DetectionStatusInterval_s = Bind(c, SectionHud, "DetectionStatusInterval_s", 1.0f,
@@ -282,8 +282,8 @@ namespace CnoEvil.Config
                 "TRUE: the small cockpit flight instrument screen shows an attitude display (sky and ground, pitch ladder, heading, speed, radar altitude). " +
                 "FALSE: the vanilla screen with AOA and VSI scales. A change applies at once, also in flight.");
             CockpitDisplayPage = Bind(c, SectionTacScreen, "CockpitDisplayPage", CockpitPage.Attitude,
-                "Page of the small cockpit flight instrument screen with CockpitAttitudeDisplay. 'Attitude': attitude display. 'Datalink': scope of the friendly " +
-                "datalink nodes, NODE (friendly nodes), TX (hostile contacts of your own sensors) and RX (located contacts from the network). Changed in game by CockpitDisplayPageKey.");
+                "Page of the small cockpit flight instrument screen with CockpitAttitudeDisplay. 'Attitude': attitude display. 'Datalink': list of the nearest friendly " +
+                "datalink nodes with their distance, and the counts NODE (friendly nodes), TX (hostile contacts of your own sensors) and RX (located contacts from the network). Changed in game by CockpitDisplayPageKey.");
             CockpitDisplayPageKey = Bind(c, SectionTacScreen, "CockpitDisplayPageKey", KeyCode.RightShift,
                 "Hotkey that changes CockpitDisplayPage (saved to the config). A modifier key such as RightShift acts on a tap of " +
                 "0.5 s or less with no other key.");
@@ -322,7 +322,7 @@ namespace CnoEvil.Config
                 "Target camera info on the TacScreen follows the faction's tracking quality Q, with the ident tiers (IdentMidQuality, IdentHighQuality). " +
                 "Low: HMD label (AIR? / GRND? / SHIP?) with the Q grade, range to the nearest 10 km, no grid, heading, altitude or speed. " +
                 "Mid: class label, range to the nearest 2 km, heading to 45 deg, altitude and relative altitude to 1000 m (5000 ft), speed to 100 km/h (50 kt); no grid and no closure speed. " +
-                "High or radar / visual contact: vanilla values, full unit name with the Q grade and pilot name. Untracked units stay vanilla. " +
+                "High: vanilla values, full unit name with the Q grade and pilot name. Untracked units stay vanilla. " +
                 "The map target marker, the map tooltip and the TGT page rows use the same tiers; below High the tooltip shows no range circles and the TGT row no grid.");
             PortalMFDLeftPageKey = Bind(c, SectionTacScreen, "PortalMFDLeftPageKey", KeyCode.Semicolon,
                 "PortalMFD: hotkey that shows the next page on the left half (TSD, RADAR, RWR, EOTS, NAV; the pages on the other halves are skipped). " +

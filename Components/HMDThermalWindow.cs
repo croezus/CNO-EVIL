@@ -528,6 +528,11 @@ namespace CnoEvil.Components
                 int soft = Mathf.Max(0, Mathf.RoundToInt(EdgeSoftnessFraction * Mathf.Abs(_windowRect.sizeDelta.y)));
                 _windowMask.softness = new Vector2Int(soft, soft);
             }
+            else
+            {
+                // The canvas has no size yet: place the window again on the next frame
+                _layoutScreenW = -1;
+            }
 
             Rect pixelRect = mainCam.pixelRect;
             _viewport = Rect.MinMaxRect(

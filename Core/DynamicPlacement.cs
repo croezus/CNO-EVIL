@@ -307,7 +307,6 @@ namespace CnoEvil.Core
         // Turret.TargetAcquisitionMode.searchForRadar and FireControl.TargetAcquisitionMode.searchForRadar (private nested enums)
         private const int SearchForRadarMode = 2;
         private const int FcSearchForRadarMode = 2;
-        private static readonly Func<Turret, float> f_turretMaxRange = FastReflection.CreateFieldGetter<Turret, float>("maxRange");
         private static readonly FieldInfo s_turretMode = typeof(Turret).GetField("targetAcquisitionMode", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         private static readonly FieldInfo s_fcMode = typeof(FireControl).GetField("targetAcquisitionMode", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         private static readonly Dictionary<UnitDefinition, GameObjectHolder> s_prefabs = new Dictionary<UnitDefinition, GameObjectHolder>();

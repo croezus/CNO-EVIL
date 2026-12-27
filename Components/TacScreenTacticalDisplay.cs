@@ -21,6 +21,8 @@ namespace CnoEvil.Components
             public Unit TargetUnit;
             public float LastPaintedTime;
             public float LastOwnSensorTime = -1000.0f;     // Last paint by the ownship radar or optics
+            public GlobalPosition SensorPos;                // State at that paint
+            public Vector3 SensorVel;
             public DatalinkThreatEntry DatalinkReport;      // Latest allied datalink report, if any
 
             public GameObject RootObject;
@@ -55,10 +57,6 @@ namespace CnoEvil.Components
         private static readonly Func<TacScreen, GameObject> s_getTargetCamDisplay = FastReflection.CreateFieldGetter<TacScreen, GameObject>("targetCamDisplay");
         private static readonly Func<TacScreen, GameObject> s_getLandingCamDisplay = FastReflection.CreateFieldGetter<TacScreen, GameObject>("landingCamDisplay");
         private static readonly Func<TacScreen, TextMeshProUGUI> s_getTimeDisplay = FastReflection.CreateFieldGetter<TacScreen, TextMeshProUGUI>("timeDisplay");
-        private static readonly Func<ARHSeeker, bool> s_getArhRadarLock = FastReflection.CreateFieldGetter<ARHSeeker, bool>("radarLockEstablished");
-        private static readonly Func<MissileSeeker, Unit> s_getSeekerTargetUnit = FastReflection.CreateFieldGetter<MissileSeeker, Unit>("targetUnit");
-        private static readonly Func<Missile, Unit> s_getMissileTarget = FastReflection.CreateFieldGetter<Missile, Unit>("target");
-        private static readonly Func<ARHSeeker, float> s_getArhTerminalRange = FastReflection.CreateFieldGetter<ARHSeeker, float>("terminalRange");
 
         private TacScreen _tacScreen;
         private Aircraft _aircraft;
@@ -691,80 +689,31 @@ namespace CnoEvil.Components
             else
             {
                 item.LastOwnSensorTime = now;
+                item.SensorPos = target.GlobalPosition();
+                item.SensorVel = (target.rb != null && target.rb.linearVelocity.sqrMagnitude > 1f)
+                    ? target.rb.linearVelocity
+                    : target.transform.forward * target.speed;
             }
         }
 
         /// <summary>
-        /// Position and velocity the cockpit knows: live for ownship radar / optics, otherwise the last allied
-        /// datalink report dead-reckoned to now (a Basic datalink refreshes it every ~2 s).
+        /// Position and velocity the cockpit knows (DisplayLogic.KnownState): live for ownship radar / optics, else the
+        /// newest of the last own paint and the allied datalink report, dead-reckoned to now.
         /// </summary>
-        private void GetKnownState(TrackItem item, float now, out Vector3 position, out Vector3 velocity)
+        private static void GetKnownState(TrackItem item, float now, out Vector3 position, out Vector3 velocity)
         {
-            Unit target = item.TargetUnit;
-            bool ownSensor = now - item.LastOwnSensorTime < 0.5f;
-            if (!ownSensor && item.DatalinkReport != null && item.DatalinkReport.ThreatUnit == target)
-            {
-                velocity = item.DatalinkReport.EstimatedVelocity;
-                position = item.DatalinkReport.EstimatedPosition.ToLocalPosition() + velocity * Mathf.Max(0.0f, Time.time - item.DatalinkReport.LastPingTime);
-                return;
-            }
-
-            position = target.transform.position;
-            velocity = (target.rb != null && target.rb.linearVelocity.sqrMagnitude > 1f)
-                ? target.rb.linearVelocity
-                : target.transform.forward * target.speed;
+            DatalinkThreatEntry r = item.DatalinkReport;
+            bool hasReport = r != null && r.ThreatUnit == item.TargetUnit;
+            GlobalPosition known;
+            DisplayLogic.KnownState(item.SensorPos, item.SensorVel, item.LastOwnSensorTime,
+                hasReport, hasReport ? r.EstimatedPosition : default(GlobalPosition), hasReport ? r.EstimatedVelocity : Vector3.zero,
+                hasReport ? r.LastPingTime : 0.0f, now, out known, out velocity);
+            position = known.ToLocalPosition();
         }
 
         #endregion
 
         #region RWR Threat Strobes
-
-        /// <summary>
-        /// Evaluates whether an in-flight missile has transitioned to autonomous active radar homing
-        /// (Terminal Pitbull phase) directed at the specified aircraft.
-        /// Infrared heatseekers, optical weapons, silent midcourse missiles, and missiles targeting other units return false.
-        /// </summary>
-        public static bool IsTerminalPitbullMissile(Missile m, Aircraft ownship)
-        {
-            if (m == null || m.disabled || !m.gameObject.activeInHierarchy) return false;
-
-            // Must have an active radar homing seeker (ARH)
-            MissileSeeker seeker = SeekerDispersionHelper.GetSeeker(m);
-            ARHSeeker arh = (seeker != null) ? seeker as ARHSeeker : m.GetComponentInChildren<ARHSeeker>();
-            if (arh == null) return false;
-
-            // Determine if the missile is tracking/targeting ownship
-            Unit tgt = (s_getSeekerTargetUnit != null) ? s_getSeekerTargetUnit(arh) : null;
-            if (tgt == null && s_getMissileTarget != null)
-            {
-                tgt = s_getMissileTarget(m);
-            }
-
-            // If missile has an established target and it is not ownship, it is not pitbull against us
-            if (tgt != null && ownship != null && tgt != ownship)
-            {
-                return false;
-            }
-
-            // 1. Primary check: Seeker active radar lock established (Terminal Pitbull phase)
-            if (s_getArhRadarLock != null && s_getArhRadarLock(arh))
-            {
-                return true;
-            }
-
-            // 2. Secondary check: Within autonomous terminal acquisition range targeting ownship
-            if (ownship != null && tgt == ownship && s_getArhTerminalRange != null)
-            {
-                float termRange = s_getArhTerminalRange(arh);
-                float dist = Vector3.Distance(m.transform.position, ownship.transform.position);
-                if (termRange > 500f && dist <= termRange)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
 
         private void UpdateThreatStrobes(float now)
         {
@@ -784,15 +733,6 @@ namespace CnoEvil.Components
             {
                 if (!showRwrStrobes) break;
                 if (threat.EmitterUnit == null) continue;
-
-                // If emitter is a missile, verify it is strictly in terminal Pitbull phase targeting ownship
-                if (threat.EmitterUnit is Missile)
-                {
-                    if (!IsTerminalPitbullMissile((Missile)threat.EmitterUnit, _aircraft))
-                    {
-                        continue;
-                    }
-                }
 
                 _activeUnits.Add(threat.EmitterUnit);
 

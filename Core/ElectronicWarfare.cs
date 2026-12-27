@@ -114,7 +114,8 @@ namespace CnoEvil.Core
             float burnThroughRatio = 1.0f)
         {
             if (jammer.PowerWatts <= 0.0f) return 100000.0f;
-            if (targetRcsSqm <= 0.001f) targetRcsSqm = 0.001f;
+            // Same floor as RadarPhysics.CalculateEchoPower: a stealth nose is 0.0002 m2
+            if (targetRcsSqm <= 0.0001f) targetRcsSqm = 0.0001f;
 
             float snrThresholdLinear = Mathf.Pow(10.0f, snrThreshold_dB * 0.1f);
             float bwRatio = Mathf.Clamp01(radar.BandwidthHz / Mathf.Max(radar.BandwidthHz, jammer.BandwidthHz));
@@ -212,6 +213,7 @@ namespace CnoEvil.Core
         public float StartTime;
         public GlobalPosition TargetPositionAtStart;
         public Vector3 TargetVelocityAtStart;
+        public float LastEvaluated;             // Time of the last evaluation (RadarSeekerLogic.IsCoastStale)
         public bool Spent;                      // The coast ended while the target was still in the notch
 
         public static MemoryCoastState Begin(float now, GlobalPosition targetPosition, Vector3 targetVelocity)
@@ -220,6 +222,7 @@ namespace CnoEvil.Core
             s.StartTime = now;
             s.TargetPositionAtStart = targetPosition;
             s.TargetVelocityAtStart = targetVelocity;
+            s.LastEvaluated = now;
             s.Spent = false;
             return s;
         }

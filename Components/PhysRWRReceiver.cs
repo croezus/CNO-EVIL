@@ -11,6 +11,7 @@ namespace CnoEvil.Components
         public Unit EmitterUnit;
         public RwrThreatState State;
         public float LastPingTime;
+        public float LastGuidanceTime; // Last ping with the MissileGuidance state (valid while State is MissileGuidance)
         public Vector3 LastDirection; // Measured world direction from the last ping (includes antenna jitter)
         public float RelativeBearing; // Degrees (-180 to +180 relative to aircraft forward)
         public float SignalStrength01; // 0.0 to 1.0 normalized intensity
@@ -203,23 +204,14 @@ namespace CnoEvil.Components
 
             float now = Time.time;
             RwrThreatEntry entry;
-            bool isNew = !_threats.TryGetValue(emitter, out entry);
-            if (isNew)
+            if (!_threats.TryGetValue(emitter, out entry))
             {
                 entry = new RwrThreatEntry();
                 entry.EmitterUnit = emitter;
                 _threats[emitter] = entry;
             }
 
-            // Preserve higher-priority active missile guidance state for 3 s
-            bool keepMissileState = !isNew && entry.State == RwrThreatState.MissileGuidance &&
-                                    threatLevel < RwrThreatState.MissileGuidance && (now - entry.LastPingTime < 3.0f);
-            if (!keepMissileState)
-            {
-                entry.State = threatLevel;
-            }
-
-            entry.LastPingTime = now;
+            RwrStateLogic.RegisterPing(entry, threatLevel, now);
             entry.SignalStrength01 = Mathf.Clamp01(signalStrength01);
             entry.IsActiveSeeker = isActiveSeeker;
 
@@ -410,7 +402,7 @@ namespace CnoEvil.Components
 
             Unit launcher = missile.owner;
             if (launcher == null || !_threats.TryGetValue(launcher, out entry) || entry == null) return false;
-            if (entry.State != RwrThreatState.MissileGuidance || now - entry.LastPingTime > HeardFreshSeconds) return false;
+            if (entry.State != RwrThreatState.MissileGuidance || now - entry.LastGuidanceTime > HeardFreshSeconds) return false;
             if (MunitionCatalog.Get(missile).Kind != SeekerKind.SemiActiveRadar || AttachedAircraft == null) return false;
             return CnoEvil.Patches.SeekerDispersionHelper.GetTargetForMissile(missile) == AttachedAircraft ||
                    missile.targetID == AttachedAircraft.persistentID;
@@ -449,12 +441,12 @@ namespace CnoEvil.Components
         /// values). The faction track comes from the host (TrackSync), so this does not feed the track processor.
         /// Returns true for a new ping (later than the stored one).
         /// </summary>
-        public bool ApplyRemoteThreat(Unit emitter, RwrThreatState threatLevel, float signalStrength01, bool isSeeker, Vector3 worldDir, float pingTime)
+        public bool ApplyRemoteThreat(Unit emitter, RwrThreatState threatLevel, bool guidanceFresh, float signalStrength01, bool isSeeker, Vector3 worldDir, float pingTime)
         {
-            if (emitter == null) return false;
+            // The host can repeat the last ping of an emitter that is destroyed here already
+            if (emitter == null || emitter.disabled) return false;
             RwrThreatEntry entry;
-            bool isNew = !_threats.TryGetValue(emitter, out entry);
-            if (isNew)
+            if (!_threats.TryGetValue(emitter, out entry))
             {
                 entry = new RwrThreatEntry();
                 entry.EmitterUnit = emitter;
@@ -465,11 +457,7 @@ namespace CnoEvil.Components
                 return false;
             }
 
-            bool keepMissileState = !isNew && entry.State == RwrThreatState.MissileGuidance &&
-                                    threatLevel < RwrThreatState.MissileGuidance && (pingTime - entry.LastPingTime < 3.0f);
-            if (!keepMissileState) entry.State = threatLevel;
-
-            entry.LastPingTime = pingTime;
+            RwrStateLogic.RegisterHostPing(entry, threatLevel, guidanceFresh, pingTime);
             entry.SignalStrength01 = Mathf.Clamp01(signalStrength01);
             entry.IsActiveSeeker = isSeeker;
             entry.LastDirection = worldDir;
@@ -541,7 +529,7 @@ namespace CnoEvil.Components
             foreach (var kvp in _threats)
             {
                 RwrThreatEntry entry = kvp.Value;
-                if (now - entry.LastPingTime > maxStale)
+                if (RwrStateLogic.IsStrobeOver(kvp.Key != null && !kvp.Key.disabled, now - entry.LastPingTime, maxStale))
                 {
                     _staleList.Add(kvp.Key);
                 }
@@ -592,12 +580,15 @@ namespace CnoEvil.Components
             }
         }
 
+        /// <summary>
+        /// Highest state of the threats that still exist. The entry of a dead emitter stays until the next Update.
+        /// </summary>
         public RwrThreatState GetHighestThreatState()
         {
             RwrThreatState highest = RwrThreatState.None;
             foreach (var kvp in _threats)
             {
-                if (kvp.Value.State > highest)
+                if (kvp.Value.State > highest && kvp.Key != null && !kvp.Key.disabled)
                 {
                     highest = kvp.Value.State;
                 }

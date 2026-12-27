@@ -89,16 +89,28 @@ namespace CnoEvil.Core
             return plan;
         }
 
+        /// <summary>
+        /// The longest weapon range of the turrets. Vanilla sets Turret.maxRange only with a target, so on a prefab it is 0:
+        /// read the weapon of each station, as Turret.Awake does (A-069).
+        /// </summary>
         private static float WeaponRange(Complex complex)
         {
             float range = 0.0f;
-            if (f_turretMaxRange != null)
+            for (int i = 0; i < complex.Units.Count; i++)
             {
-                for (int i = 0; i < complex.Units.Count; i++)
+                Turret[] turrets = PrefabOf(complex.Units[i]).Turrets;
+                if (turrets == null) continue;
+                for (int j = 0; j < turrets.Length; j++)
                 {
-                    GameObjectHolder holder = PrefabOf(complex.Units[i]);
-                    if (holder.Turrets == null) continue;
-                    for (int j = 0; j < holder.Turrets.Length; j++) range = Mathf.Max(range, f_turretMaxRange(holder.Turrets[j]));
+                    WeaponStation[] stations = turrets[j].GetWeaponStations();
+                    if (stations == null) continue;
+                    for (int k = 0; k < stations.Length; k++)
+                    {
+                        if (stations[k] == null || stations[k].Weapons == null || stations[k].Weapons.Count == 0) continue;
+                        Weapon weapon = stations[k].Weapons[0];
+                        if (weapon == null || weapon.info == null) continue;
+                        range = Mathf.Max(range, weapon.info.targetRequirements.maxRange);
+                    }
                 }
             }
             if (range > 0.0f) return range;

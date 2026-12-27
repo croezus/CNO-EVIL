@@ -23,7 +23,8 @@ namespace CnoEvil.Patches
     /// that contains the emitter at a random point fixed for the contact (never its center), and a cone from the ownship
     /// widening to the zone diameter. The threat state (search / track / missile guidance) only changes the color.
     /// Once the faction has located the emitter (its map icon is shown) the zone is dropped and the cone narrows
-    /// onto the true position. An active radar seeker (ARH missile) never gets a zone, only that narrow cone.
+    /// onto the position of that icon (vanilla known position). An active radar seeker (ARH missile) never gets a zone:
+    /// its cone follows the measured bearing and its length comes from the signal strength.
     /// </summary>
     [HarmonyPatch(typeof(DynamicMap))]
     public static class DynamicMapPatches
@@ -150,9 +151,16 @@ namespace CnoEvil.Patches
                 if (strobe == null) continue;
                 strobe.Seen = true;
 
-                // An active radar seeker gets no zone, only a narrow cone to the missile
-                bool located = threat.IsActiveSeeker || UnitMapIcon_UpdateIcon_Patch.IsLocatedThreat(playerHq, emitter);
-                LayoutZone(strobe, frame, emitter, emitter.transform.position, now, located);
+                if (threat.IsActiveSeeker)
+                {
+                    LayoutSeeker(strobe, frame, threat, rwr);
+                }
+                else
+                {
+                    Vector3 knownPos;
+                    bool located = TryGetLocatedPosition(playerHq, emitter, out knownPos);
+                    LayoutZone(strobe, frame, emitter, located ? knownPos : emitter.transform.position, now, located);
+                }
                 ApplyThreatColor(strobe, threat.State, Mathf.Clamp01(1.0f - age / persistence));
             }
 
@@ -172,8 +180,9 @@ namespace CnoEvil.Patches
                     strobe.Seen = true;
 
                     // Zone around the position reported by the allied source; a located threat points at its icon
-                    bool located = UnitMapIcon_UpdateIcon_Patch.IsLocatedThreat(playerHq, threatUnit);
-                    LayoutZone(strobe, frame, threatUnit, located ? threatUnit.transform.position : dl.EstimatedPosition.ToLocalPosition(), now, located);
+                    Vector3 knownPos;
+                    bool located = TryGetLocatedPosition(playerHq, threatUnit, out knownPos);
+                    LayoutZone(strobe, frame, threatUnit, located ? knownPos : dl.EstimatedPosition.ToLocalPosition(), now, located);
                     ApplyDatalinkColor(strobe, Mathf.Clamp01(1.0f - age / DatalinkStrobeDuration));
                 }
             }
@@ -229,7 +238,7 @@ namespace CnoEvil.Patches
         /// <summary>
         /// Places the zone so the emitter sits at its seeded point inside it, and the cone from the ownship
         /// to the zone, as wide as the zone at its center. Inside the zone only the zone is drawn.
-        /// A located emitter (map icon shown) gets no zone, only a narrow cone to its true position.
+        /// A located emitter (map icon shown) gets no zone, only a narrow cone to its known position.
         /// </summary>
         private static void LayoutZone(RealisticRWRMapStrobe strobe, MapFrame frame, Unit emitter, Vector3 emitterWorldPos, float now, bool located)
         {
@@ -258,6 +267,33 @@ namespace CnoEvil.Patches
             float length = distance * frame.Map.mapDisplayFactor;
             bool showCone = distance > radius && length * frame.LayerScale >= MinConeScreenLength;
             LayoutCone(strobe, frame, toCenter, length, diameter, showCone);
+        }
+
+        /// <summary>
+        /// Position of a located emitter: the vanilla known position, where its map icon is. False: not located, or no
+        /// vanilla entry (then there is no icon either).
+        /// </summary>
+        private static bool TryGetLocatedPosition(FactionHQ hq, Unit unit, out Vector3 position)
+        {
+            position = Vector3.zero;
+            GlobalPosition known;
+            if (!UnitMapIcon_UpdateIcon_Patch.IsLocatedThreat(hq, unit) || !hq.TryGetKnownPosition(unit, out known)) return false;
+            position = known.ToLocalPosition();
+            return true;
+        }
+
+        /// <summary>
+        /// Active seeker: a cone on the measured bearing, as wide as the bearing error; the receiver has no range.
+        /// </summary>
+        private static void LayoutSeeker(RealisticRWRMapStrobe strobe, MapFrame frame, RwrThreatEntry threat, PhysRWRReceiver rwr)
+        {
+            Image circle = strobe.UncertaintyCircleImage;
+            if (circle != null && circle.gameObject.activeSelf) circle.gameObject.SetActive(false);
+
+            float length = DisplayLogic.SeekerConeLength(rwr.Capabilities.KuBandMaxDetectRange, threat.SignalStrength01) * frame.Map.mapDisplayFactor;
+            float halfAngle = RWRConeGraphic.GetCockpitConeHalfAngle(threat.State, rwr.EffectiveBearingJitterDegrees);
+            float width = Mathf.Max(RWRConeGraphic.GetConeBaseWidth(length, halfAngle), MinZoneDiameter(frame));
+            LayoutCone(strobe, frame, threat.LastDirection, length, width, length * frame.LayerScale >= MinConeScreenLength);
         }
 
         /// <summary>

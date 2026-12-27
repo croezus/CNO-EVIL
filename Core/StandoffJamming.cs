@@ -31,8 +31,7 @@ namespace CnoEvil.Core
         private const float BeamHoldSeconds = 0.3f;
         private const float RemoteBeamHoldSeconds = 0.5f;
         public const float MinPhysicsConeDeg = 5.0f;
-        private const float SquareDegreesPerSphere = 41253.0f;
-        private const float GaussBeamK = 2.7725887f; // 4 ln 2
+        internal const float SquareDegreesPerSphere = 41253.0f;
         private const float LosCacheSeconds = 0.5f;
         private const int MaxLosCacheEntries = 1024;
         // JammingPod.power of the vanilla JammingPod1 (EW-25 Medusa): the pod that JammingPodPower_W describes.
@@ -75,25 +74,6 @@ namespace CnoEvil.Core
         public static float PhysicsConeDeg
         {
             get { return Mathf.Max(MinPhysicsConeDeg, JammingConeProcessor.ConeAngleDeg); }
-        }
-
-        /// <summary>
-        /// Length of the beam tail past the target, as a fraction of the target distance.
-        /// </summary>
-        public const float BeyondTargetFraction = 0.25f;
-
-        /// <summary>
-        /// Range taper of the beam: 1 up to the target, cos^2 fade to 0 at targetRange * (1 + BeyondTargetFraction).
-        /// </summary>
-        public static float BeyondTargetFactor(float range, float targetRange)
-        {
-            if (range <= targetRange) return 1.0f;
-            float tail = targetRange * BeyondTargetFraction;
-            if (tail <= 0.0f) return 0.0f;
-            float t = (range - targetRange) / tail;
-            if (t >= 1.0f) return 0.0f;
-            float c = Mathf.Cos(t * Mathf.PI * 0.5f);
-            return c * c;
         }
 
         /// <summary>
@@ -318,7 +298,6 @@ namespace CnoEvil.Core
             float halfRad = PhysicsConeDeg * 0.5f * Mathf.Deg2Rad;
             float mainGain = PodMainGain;
             float rxGain = Mathf.Max(1.0f, rx.AntennaGainLinear);
-            float rxBeamDeg = Mathf.Sqrt(SquareDegreesPerSphere / rxGain);
             float sidelobe = Mathf.Pow(10.0f, sidelobeDb * 0.1f);
             float lookMag = lookDir.magnitude;
             float burnThroughRatio = ElectronicWarfare.BurnThroughRatio;
@@ -346,7 +325,7 @@ namespace CnoEvil.Core
                 if (axisMag < 1.0f) continue;
 
                 // The beam ends shortly past the target
-                float taper = BeyondTargetFactor(range, axisMag);
+                float taper = JammingConeProcessor.BeyondTargetFactor(range, axisMag);
                 if (taper <= 0.0f) continue;
 
                 float cosTheta = Vector3.Dot(axis, toRx) / (axisMag * range);
@@ -355,14 +334,9 @@ namespace CnoEvil.Core
                 if (podGain <= 0.0f) continue;
 
                 // Receiver antenna toward the jammer
-                float gr = rxGain * sidelobe;
-                if (lookMag > 0.001f)
-                {
-                    float cosPhi = Vector3.Dot(lookDir, -toRx) / (lookMag * range);
-                    float phiDeg = Mathf.Acos(Mathf.Clamp(cosPhi, -1.0f, 1.0f)) * Mathf.Rad2Deg;
-                    float u = phiDeg / rxBeamDeg;
-                    gr = rxGain * Mathf.Max(sidelobe, Mathf.Exp(-GaussBeamK * u * u));
-                }
+                float gr = (lookMag > 0.001f)
+                    ? JammingConeProcessor.ReceiverGain(rxGain, sidelobe, Vector3.Dot(lookDir, -toRx) / (lookMag * range))
+                    : rxGain * sidelobe;
 
                 if (IsLosBlocked(beam, i, origin, rxPos, receiverId, now)) continue;
 

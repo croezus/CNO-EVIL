@@ -10,6 +10,8 @@ namespace CnoEvil.Patches
     /// Cruise missiles (AGM-99, AShM-300, ALM-C450, ALND-4): launch datum = faction track + dispersion.
     /// Boost direction, waypoints, terrain following and the cruise altitude stay vanilla.
     /// CruiseTerminalRange_m / CruiseTerminalSearchRadius_m > 0 replace the vanilla values.
+    /// knownVel stays vanilla (zero until the terminal attack): TerminalMode drops the target for good when knownVel is
+    /// above maxTargetSpeed at its start (A-042).
     /// </summary>
     [HarmonyPatch(typeof(OpticalSeekerCruiseMissile), "Initialize", new Type[] { typeof(Unit), typeof(GlobalPosition) })]
     public static class OpticalSeekerCruiseMissile_Initialize_Patch
@@ -20,7 +22,6 @@ namespace CnoEvil.Patches
             Unit target,
             Missile ___missile,
             ref GlobalPosition ___knownPos,
-            ref Vector3 ___knownVel,
             ref float ___terminalRange,
             ref float ___terminalSearchRadius)
         {
@@ -33,7 +34,8 @@ namespace CnoEvil.Patches
                 float radius = CnoEvilConfig.CruiseTerminalSearchRadius_m.Value;
                 if (radius > 0.0f) ___terminalSearchRadius = radius;
 
-                SeekerDispersionHelper.ApplyLaunchDatum(___missile, target, ref ___knownPos, ref ___knownVel);
+                Vector3 unusedVel = Vector3.zero;
+                SeekerDispersionHelper.ApplyLaunchDatum(___missile, target, ref ___knownPos, ref unusedVel);
             }
             catch (Exception ex)
             {
@@ -63,7 +65,6 @@ namespace CnoEvil.Patches
             Missile ___missile,
             bool ___terminalMode,
             ref GlobalPosition ___knownPos,
-            ref Vector3 ___knownVel,
             GlobalPosition __state)
         {
             try
@@ -74,7 +75,8 @@ namespace CnoEvil.Patches
                     SeekerDispersionHelper.MarkSeekerAcquired(___missile);
                     return;
                 }
-                SeekerDispersionHelper.CorrectDatum(___missile, ___targetUnit, ref ___knownPos, ref ___knownVel, __state, true);
+                Vector3 unusedVel = Vector3.zero;
+                SeekerDispersionHelper.CorrectDatum(___missile, ___targetUnit, ref ___knownPos, ref unusedVel, __state, true);
             }
             catch (Exception ex)
             {
@@ -112,6 +114,7 @@ namespace CnoEvil.Patches
 
                 if (!FastMath.InRange(target.GlobalPosition(), ___knownPos, ___terminalSearchRadius + target.maxRadius))
                 {
+                    EvilEvents.SeekerReturn(___missile, SeekerLoss.OutsideSearchBasket);
                     __state = ___terminalRange;
                     ___terminalRange = 0.0f;
                 }

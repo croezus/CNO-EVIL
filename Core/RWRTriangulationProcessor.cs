@@ -200,11 +200,19 @@ namespace CnoEvil.Core
         public static bool IsTrackForgotten(TriangulationTrack track, Unit target, float now)
         {
             if (track == null || target == null || target.disabled) return true;
-            if (track.PersistentStatic) return false;
-            float cap = GetTargetMemoryDuration(target);
-            if (!track.HadActiveContact) return now - track.LastUpdateTime > cap;
-            if (track.IsActivelyDetected) return false;
-            return now - track.LastActiveDetectionTime > cap;
+            return RwrStateLogic.IsMemoryOver(track.PersistentStatic, track.HadActiveContact, track.IsActivelyDetected,
+                track.LastUpdateTime, track.LastActiveDetectionTime, GetTargetMemoryDuration(target), now);
+        }
+
+        /// <summary>
+        /// The same faction test as at the start of a track. False after the unit joined the faction of the track (a
+        /// captured building or vehicle) or became neutral: the track ends, also a permanent one.
+        /// </summary>
+        private static bool IsHostileTo(FactionHQ hq, Unit target)
+        {
+            if (hq == null) return true;
+            FactionHQ targetHq = DatalinkNetwork.GetUnitFactionHQ(target);
+            return RwrStateLogic.MayHoldTrack(targetHq != null, targetHq == hq, target is Missile);
         }
 
         // A bearing fix counts as triangulated when its 1-sigma position error is within this fraction of range
@@ -1148,6 +1156,16 @@ namespace CnoEvil.Core
             {
                 _lastPlayerHQ = CombatHUD.i.aircraft.NetworkHQ;
             }
+            else
+            {
+                // No aircraft: the faction of the local player, not the one of the last aircraft
+                try
+                {
+                    FactionHQ localHq;
+                    if (GameManager.GetLocalHQ(out localHq) && localHq != null) _lastPlayerHQ = localHq;
+                }
+                catch (Exception ex) { PatchErrorLog.Once("RWRTriangulationProcessor.GetPlayerFactionHQ.Local", ex); }
+            }
             if (_lastPlayerHQ == null && DynamicMap.i != null && DynamicMap.i.HQ != null)
             {
                 _lastPlayerHQ = DynamicMap.i.HQ;
@@ -1569,7 +1587,7 @@ namespace CnoEvil.Core
         /// <summary>
         /// Fills tracking quality with the summed sensor rates (dt > 0 only, ADR-44) and maintains the target memory
         /// state for lost contacts. Q never falls while the track exists: in memory it holds until the track is
-        /// forgotten (displacement or time cap, ADR-33).
+        /// forgotten (time cap, ADR-46).
         /// </summary>
         private static void ProcessTrackQuality(TriangulationTrack track, Unit emitter, Dictionary<Unit, float> factionDetected, float dt)
         {
@@ -1611,8 +1629,8 @@ namespace CnoEvil.Core
                 // no decay while active contact (including passive RWR pings) is present
                 TrackUncertaintyCalculator.ApplyQualityFill(track, dt, now);
             }
-            // CONTACT IS LOST: Q holds its value until the track is forgotten (IsTrackForgotten: displacement or time
-            // cap, ADR-33). Coordinates stay frozen at the last known position; the memory drift enters the weapon CEP.
+            // CONTACT IS LOST: Q holds its value until the track is forgotten (IsTrackForgotten: time cap,
+            // ADR-46). Coordinates stay frozen at the last known position; the memory drift enters the weapon CEP.
 
             // A strategic or radar building located with a quality track or a passive fix stays as a ghost until it is destroyed
             if (!track.PersistentStatic &&
@@ -1853,6 +1871,14 @@ namespace CnoEvil.Core
                         continue;
                     }
 
+                    // Vanilla removes its own entry when the unit joins the faction (HQ_OnUnitChangeFaction)
+                    if (!IsHostileTo(hq, target))
+                    {
+                        if (logTracks) EvilEvents.TrackForgotten(hq, target, "faction changed");
+                        _staleList.Add(target);
+                        continue;
+                    }
+
                     // Only a fix from a newer bearing: the stored bearings stay up to BearingObservationMaxAge_s, and a fix
                     // from the same bearings again would look new and re-anchor the memory every update
                     Vector3 fix;
@@ -1902,7 +1928,7 @@ namespace CnoEvil.Core
                 foreach (var t in dict)
                 {
                     Unit target = t.Key;
-                    if (target == null || target.disabled || IsMirrorTrackStale(t.Value, target, now))
+                    if (target == null || target.disabled || IsMirrorTrackStale(t.Value, target, now) || !IsHostileTo(own, target))
                     {
                         _staleList.Add(target);
                         continue;

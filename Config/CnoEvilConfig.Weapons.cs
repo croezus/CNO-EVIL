@@ -173,7 +173,7 @@ namespace CnoEvil.Config
                 "does not stop the radar.");
             AIRadarShutdownMissDistance_m = Bind(c, SectionAI, "AIRadarShutdownMissDistance_m", 500.0f,
                 "The AI stops transmission only when the closest approach of the known missile path to the radar is this distance (m) or less. " +
-                "Used for an anti-radiation missile in free search; a missile launched at one radar threatens only that radar.");
+                "Used for an anti-radiation missile in free search; a missile launched at one radar threatens only that radar (on a ship: all its radars).");
             AIRadarShutdownMargin_s = Bind(c, SectionAI, "AIRadarShutdownMargin_s", 5.0f,
                 "Seconds after the estimated impact time of the missile before the radar transmits again.");
             AIRadarShutdownMaxOff_s = Bind(c, SectionAI, "AIRadarShutdownMaxOff_s", 45.0f,

@@ -96,6 +96,114 @@ namespace CnoEvil.Tests
             }
         }
 
+        // Texels: rounding of the table values plus the 2 px kept clear between touching screens
+        private const float InsideTolerance = 2f;
+        private const float FillTolerance = 6.5f;
+        // Mirage 2000D left MFD: 0.48, drawn with a larger texture (ADR-67)
+        private const float MinSlotDensity = 0.45f;
+
+        private static object Value(object target, string field)
+        {
+            return target.GetType().GetField(field).GetValue(target);
+        }
+
+        private static Rect ToPx(Rect uv)
+        {
+            return new Rect(uv.x * 1024f, uv.y * 512f, uv.width * 1024f, uv.height * 512f);
+        }
+
+        public static IEnumerable<object[]> LayoutKeys()
+        {
+            IDictionary layouts = (IDictionary)typeof(TacScreenPortalMFD).GetField("s_layouts", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            foreach (string key in layouts.Keys) yield return new object[] { key };
+        }
+
+        /// <summary>
+        /// Audit phase 11: each slot is on one physical screen of the cockpit, with its stretch and rotation, and the
+        /// slots fill that screen.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(LayoutKeys))]
+        public void SlotsFillThePhysicalScreens(string key)
+        {
+            IDictionary layouts = (IDictionary)typeof(TacScreenPortalMFD).GetField("s_layouts", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            object layout = layouts[key];
+            // Own glass: SlotHasTheAspectOfItsFace. VTOLTrainer1_tacscreen: old prefab name, not in the game 0.35.
+            if (key == PortalGlassCompat.EvictorLayout || key == PortalGlassCompat.VortexLayout || key == "VTOLTrainer1_tacscreen") return;
+            List<CockpitScreens.Screen> screens = CockpitScreens.All.FindAll(s => s.Prefab == key);
+            Assert.NotEmpty(screens);
+
+            Rect main = ToPx((Rect)Value(layout, "Main"));
+            Array split = (Array)Value(layout, "Split");
+            List<Rect> slots = new List<Rect>();
+            HashSet<string> roles = new HashSet<string>();
+            if (split == null) slots.Add(main);
+            else
+            {
+                foreach (object s in split)
+                {
+                    Rect px = ToPx((Rect)Value(s, "Uv"));
+                    slots.Add(px);
+                    Assert.True(roles.Add(Value(s, "Role").ToString()), "role twice");
+                    // One backdrop for all slots: a slot outside it has no backdrop
+                    if (main.width > 0f) Assert.True(Inside(px, main, 0.1f), "slot outside Main");
+                }
+            }
+
+            foreach (CockpitScreens.Screen screen in screens)
+            {
+                Rect filled = Rect.zero;
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    if (!Inside(slots[i], screen.Px, InsideTolerance)) continue;
+                    filled = filled.width <= 0f ? slots[i] : Rect.MinMaxRect(Mathf.Min(filled.xMin, slots[i].xMin), Mathf.Min(filled.yMin, slots[i].yMin),
+                        Mathf.Max(filled.xMax, slots[i].xMax), Mathf.Max(filled.yMax, slots[i].yMax));
+                    float density = DisplayLogic.PagePairScale(slots[i].width, slots[i].height, TacScreenPortalMFD.ContentHeight, TacScreenPortalMFD.MinContentWidth);
+                    if (split != null)
+                    {
+                        object s = split.GetValue(i);
+                        Assert.InRange((float)Value(s, "Stretch"), screen.Stretch - 0.02f, screen.Stretch + 0.02f);
+                        Assert.Equal(screen.Rotation, (float)Value(s, "Rotation"));
+                        bool turned = Mathf.Abs(screen.Rotation) == 90f;
+                        // One page needs half of the pair width
+                        density = DisplayLogic.PagePairScale((turned ? slots[i].height : slots[i].width) * screen.Stretch, turned ? slots[i].width : slots[i].height,
+                            TacScreenPortalMFD.ContentHeight, TacScreenPortalMFD.MinContentWidth * 0.5f);
+                    }
+                    Assert.True(density >= MinSlotDensity, "density " + density);
+                }
+                Assert.True(filled.width > 0f, "no slot on the screen " + screen.Px);
+                // MiG-21K: the gauge column on the left of the glass stays vanilla. UFO: one plane shows the whole texture.
+                if (key == "tacScreen_MiG21K" && screen.Px.x > 400f) filled.xMin = screen.Px.xMin;
+                if (key == "tacScreen_UFO") filled.yMin = screen.Px.yMin;
+                Assert.True(Inside(screen.Px, filled, FillTolerance), "slots " + filled + " do not fill " + screen.Px);
+            }
+            for (int i = 0; i < slots.Count; i++)
+            {
+                Assert.True(screens.Exists(s => Inside(slots[i], s.Px, InsideTolerance)), "slot " + slots[i] + " is on no screen");
+            }
+        }
+
+        /// <summary>ADR-68: the dial texels move to a place in the texture that no slot covers.</summary>
+        [Theory]
+        [MemberData(nameof(LayoutKeys))]
+        public void MovedDialIsOutsideTheSlots(string key)
+        {
+            IDictionary layouts = (IDictionary)typeof(TacScreenPortalMFD).GetField("s_layouts", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            object layout = layouts[key];
+            Rect dial = (Rect)Value(layout, "DialUv");
+            if (dial.width <= 0f) return;
+            dial.x += (float)Value(layout, "DialShiftU");
+            Assert.True(dial.xMin >= 0f && dial.xMax <= 1f);
+            Assert.False(dial.Overlaps((Rect)Value(layout, "Main")));
+            foreach (object s in (Array)Value(layout, "Split")) Assert.False(dial.Overlaps((Rect)Value(s, "Uv")));
+        }
+
+        private static bool Inside(Rect inner, Rect outer, float tolerance)
+        {
+            return inner.xMin >= outer.xMin - tolerance && inner.yMin >= outer.yMin - tolerance &&
+                   inner.xMax <= outer.xMax + tolerance && inner.yMax <= outer.yMax + tolerance;
+        }
+
         [Fact]
         public void WithoutThePluginsNothingIsPatched()
         {

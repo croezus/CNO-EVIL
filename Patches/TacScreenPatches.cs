@@ -175,8 +175,10 @@ namespace CnoEvil.Patches
 
         [HarmonyPatch("TacScreen_OnRadarScan")]
         [HarmonyPrefix]
-        public static bool TacScreen_OnRadarScan_Prefix(Aircraft ___aircraft, ref Vector3 ___headingAtScan)
+        public static bool TacScreen_OnRadarScan_Prefix(Aircraft ___aircraft, ref Vector3 ___headingAtScan, bool __runOriginal)
         {
+            // Another mod skips the scan: leave the state unchanged
+            if (!__runOriginal) return false;
             if (!CnoEvilConfig.IsModActive)
             {
                 return true;
@@ -201,8 +203,10 @@ namespace CnoEvil.Patches
 
         [HarmonyPatch("TacScreen_OnOpticalScan")]
         [HarmonyPrefix]
-        public static bool TacScreen_OnOpticalScan_Prefix(Aircraft ___aircraft, ref Vector3 ___headingAtScan)
+        public static bool TacScreen_OnOpticalScan_Prefix(Aircraft ___aircraft, ref Vector3 ___headingAtScan, bool __runOriginal)
         {
+            // Another mod skips the scan: leave the state unchanged
+            if (!__runOriginal) return false;
             if (!CnoEvilConfig.IsModActive)
             {
                 return true;

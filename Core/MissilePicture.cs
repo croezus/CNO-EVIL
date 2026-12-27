@@ -16,7 +16,7 @@ namespace CnoEvil.Core
         {
             public Missile Missile;
             public Unit Spotter;
-            public Vector3 Position;
+            public GlobalPosition Position; // Global: the scene origin moves while the sighting coasts
             public Vector3 Velocity;
             public float Time;
         }
@@ -56,13 +56,13 @@ namespace CnoEvil.Core
                 picture[missile] = s;
             }
             s.Spotter = spotter;
-            s.Position = missile.transform.position;
+            s.Position = missile.transform.position.ToGlobalPosition();
             s.Velocity = missile.rb != null ? missile.rb.linearVelocity : Vector3.zero;
             s.Time = now;
         }
 
         /// <summary>
-        /// The faction's position and velocity of the missile: the last sighting, dead-reckoned to now while
+        /// The faction's position (scene coordinates of this frame) and velocity of the missile: the last sighting, dead-reckoned to now while
         /// coasting. False when the faction does not know the missile.
         /// </summary>
         public static bool TryGet(FactionHQ hq, Missile missile, float now, out Vector3 position, out Vector3 velocity)
@@ -75,7 +75,7 @@ namespace CnoEvil.Core
             float age = now - s.Time;
             if (age > CnoEvilConfig.MissilePictureCoast_s.Value) return false;
             velocity = s.Velocity;
-            position = s.Position + s.Velocity * Mathf.Max(0.0f, age);
+            position = RwrStateLogic.Coast(s.Position, s.Velocity, age).ToLocalPosition();
             return true;
         }
 

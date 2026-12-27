@@ -60,7 +60,7 @@ namespace CnoEvil.Components
                         if (n >= MaxMarkers) break;
                         if (!w.Warned || !w.HasKinematics || w.Missile == null || w.Missile.disabled || HasVanillaIcon(w.Missile)) continue;
                         if (n == 0) s_pool.Ensure(map);
-                        Place(s_pool[n++], map, w.Position, w.Velocity, layerScale, mapZ, flashOn ? WarnColor : WarnDimColor);
+                        Place(s_pool[n++], map, w.Position.ToLocalPosition(), w.Velocity, layerScale, mapZ, flashOn ? WarnColor : WarnDimColor);
                         s_drawn.Add(w.Missile);
                     }
                 }

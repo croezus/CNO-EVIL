@@ -70,7 +70,7 @@ namespace CnoEvil.Core
 
         /// <summary>
         /// Cached 128x256 flat cone sprite (bottom-center apex pivot): uniform alpha 1 inside, a soft 3 px lateral edge,
-        /// and a cos^2 tip fade over the beam tail past the target (StandoffJamming.BeyondTargetFraction of the length).
+        /// and a cos^2 tip fade over the beam tail past the target (JammingConeProcessor.BeyondTargetFraction of the length).
         /// For translucent zone fills (jamming pod beam on the map), where the color alpha sets the opacity.
         /// </summary>
         public static Sprite GetOrCreateFlatConeSprite()
@@ -81,7 +81,7 @@ namespace CnoEvil.Core
             int height = 256;
             const float EdgePixels = 3.0f;
             float center = (width - 1) * 0.5f;
-            float fadeStart = 1.0f / (1.0f + StandoffJamming.BeyondTargetFraction); // target position along the cone
+            float fadeStart = 1.0f / (1.0f + JammingConeProcessor.BeyondTargetFraction); // target position along the cone
 
             _cachedFlatConeSprite = SpriteFactory.MakeSprite(width, height, new Vector2(0.5f, 0.0f), TextureWrapMode.Clamp, "Jam_FlatCone", delegate(int x, int y)
             {

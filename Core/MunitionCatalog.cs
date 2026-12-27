@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using CnoEvil.Components;
 using CnoEvil.Config;
 
 namespace CnoEvil.Core
@@ -24,7 +25,7 @@ namespace CnoEvil.Core
         Ballistic,        // BallisticMissileGuidance: Piledriver TBM
         HighDrag,         // OpticalSeekerHighDrag
         Inertial,         // AryxInertialSeeker (Aryx Weapons Pack): HSM-750 Starfall, HSM-N Sunfall
-        OtherHoming       // Seeker class of another mod that homes by itself (GetSeekerType ARH, SARH, IR, ARM): Aryx R-100N
+        OtherHoming       // Seeker class of another mod that homes by itself (GetSeekerType ARH, SARH, IR, ARAD, ARM): Aryx R-100N
     }
 
     /// <summary>
@@ -43,6 +44,7 @@ namespace CnoEvil.Core
         public float MaxTargetSpeed;   // LaserSeeker maxTargetSpeed (m/s): the laser seeker drops a faster target
         public bool GuidedArtillery;   // Guided shell or MLRS rocket
         public string SeekerType;      // MissileSeeker.GetSeekerType() of an OtherHoming seeker
+        public bool DatalinkMidcourse; // Infrared seeker that flies to the datum until its handoff (AAM-98i, ADR-101)
     }
 
     /// <summary>
@@ -174,7 +176,12 @@ namespace CnoEvil.Core
                 if (f_armMaxTargetAngle != null) p.SeekerAngleDeg = f_armMaxTargetAngle(arm);
                 return;
             }
-            if (seeker is IRSeeker) { p.Kind = SeekerKind.Infrared; return; }
+            if (seeker is IRSeeker)
+            {
+                p.Kind = SeekerKind.Infrared;
+                p.DatalinkMidcourse = VortexMissileCompat.IsDatalinkSeeker(seeker);
+                return;
+            }
             LaserSeeker laser = seeker as LaserSeeker;
             if (laser != null)
             {
@@ -244,7 +251,7 @@ namespace CnoEvil.Core
             if (seeker.GetType().Assembly == typeof(MissileSeeker).Assembly) return;
             string type = null;
             try { type = seeker.GetSeekerType(); } catch { }
-            if (type == "ARH" || type == "SARH" || type == "IR" || type == "ARM")
+            if (type == "ARH" || type == "SARH" || type == "IR" || SeekerLogic.IsArmType(type))
             {
                 p.Kind = SeekerKind.OtherHoming;
                 p.SeekerType = type;
@@ -331,19 +338,19 @@ namespace CnoEvil.Core
 
         /// <summary>
         /// True when the seeker homes on something other than the datum (illumination, laser spot, IR source),
-        /// so the launch dispersion does not decide a hit.
+        /// so the launch dispersion does not decide a hit. An IR missile with a datalink midcourse needs the datum.
         /// </summary>
         public static bool IgnoresDatum(MunitionProfile p)
         {
             if (p == null) return true;
-            return p.Kind == SeekerKind.SemiActiveRadar || p.Kind == SeekerKind.Laser ||
-                   p.Kind == SeekerKind.Infrared || p.Kind == SeekerKind.Unguided || p.Kind == SeekerKind.OtherHoming;
+            return AiLogic.IgnoresDatum(p.Kind, p.DatalinkMidcourse);
         }
 
         /// <summary>
         /// Radius (m) around the datum in which the seeker still finds the target.
         /// ARH: the seeker cone at its activation range (maxTrackingAngle), limited by the seeker's noise-limited
         /// detection range on targetRcs (no limit when targetRcs is 0). Optical / bomb / shell / cruise: search radius.
+        /// IR with a datalink midcourse: the vanilla lock limit at the handoff.
         /// ARM: unlimited while the target radar emits, else 0. Ballistic and inertial rounds: 0.
         /// </summary>
         public static float GetAcquisitionRadius(MunitionProfile p, Unit target, float targetRcs)
@@ -352,12 +359,8 @@ namespace CnoEvil.Core
             switch (p.Kind)
             {
                 case SeekerKind.ActiveRadar:
-                {
-                    float angle = Mathf.Clamp(p.SeekerAngleDeg, 0.0f, 80.0f);
-                    float cone = Mathf.Max(0.0f, EffectiveTerminalRange(p)) * Mathf.Tan(angle * Mathf.Deg2Rad);
-                    if (targetRcs <= 0.0f) return cone;
-                    return Mathf.Min(cone, ArhDetectionRange(targetRcs));
-                }
+                    return AiLogic.ArhAcquisitionRadius(EffectiveTerminalRange(p), p.SeekerAngleDeg,
+                        targetRcs > 0.0f ? ArhDetectionRange(targetRcs) : 0.0f);
                 case SeekerKind.AntiRadiation:
                 {
                     Radar radar = (target != null) ? target.radar as Radar : null;
@@ -368,6 +371,8 @@ namespace CnoEvil.Core
                 case SeekerKind.OpticalShell:
                 case SeekerKind.CruiseMissile:
                     return EffectiveSearchRadius(p);
+                case SeekerKind.Infrared:
+                    return p.DatalinkMidcourse ? SeekerLogic.IrHandoffRadius : 0.0f;
                 default:
                     return 0.0f;
             }
@@ -420,10 +425,10 @@ namespace CnoEvil.Core
         /// How far the aim point may be off and the weapon still kills the target: the larger of the seeker
         /// acquisition radius and the warhead danger radius, at least the vanilla 100 m.
         /// </summary>
-        public static float GetAcceptableAimError(WeaponInfo weaponInfo, Unit target)
+        public static float GetAcceptableAimError(WeaponInfo weaponInfo, Unit target, Unit launcher)
         {
             MunitionProfile p = Get(weaponInfo);
-            float rcs = (target != null) ? target.RCS : 0.0f;
+            float rcs = PhysRadarTarget.RcsToward(target, launcher);
             float basket = IgnoresDatum(p) ? float.PositiveInfinity : GetAcquisitionRadius(p, target, rcs);
             return Mathf.Max(VanillaTargetAccuracy, Mathf.Max(basket, p.LethalRadius));
         }

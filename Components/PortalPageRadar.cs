@@ -14,7 +14,7 @@ namespace CnoEvil.Components
     /// Numbers next to a symbol: altitude in thousands (ft for 'Aviation', km for 'Metric'). The selected target gets
     /// a lock line and the lock box (bearing, range, altitude, closure). Like the reference page, the scan line becomes
     /// a solid line on the azimuth of the selected target, and jamming of the ownship (Unit.onJam) puts short strobes
-    /// at random ranges on the jammer azimuth, 4 tries per tick weighted by the jam amount, each shown for 1 s.
+    /// at random ranges on the measured jammer azimuth (RWR bearing error), 4 tries per tick weighted by the jam amount, each shown for 1 s.
     /// </summary>
     public class PortalPageRadar : PortalPage
     {
@@ -44,7 +44,7 @@ namespace CnoEvil.Components
             public Unit Unit;
             public float LastSeen;
             public float LastOwnSensor = -1000f;
-            public Vector3 SensorPos;
+            public GlobalPosition SensorPos;
             public Vector3 SensorVel;
             public DatalinkThreatEntry Report;
         }
@@ -497,7 +497,7 @@ namespace CnoEvil.Components
                 if (u == null || u == own || u.disabled || !(u is Aircraft)) continue;
                 Contact c = GetContact(u, now);
                 c.LastOwnSensor = now;
-                c.SensorPos = u.transform.position;
+                c.SensorPos = u.GlobalPosition();
                 c.SensorVel = (u.rb != null && u.rb.linearVelocity.sqrMagnitude > 1f) ? u.rb.linearVelocity : u.transform.forward * u.speed;
             }
         }
@@ -523,7 +523,8 @@ namespace CnoEvil.Components
         }
 
         /// <summary>
-        /// Jammers in the scan sector put strobes on their azimuth while the radar transmits.
+        /// Jammers in the scan sector put strobes on their azimuth while the radar transmits: the direction the own
+        /// receiver measures, with its bearing error. A jammer in a blind cone of the receiver gives no strobe.
         /// </summary>
         private void TickStrobes(Aircraft own, bool radarOn, float now)
         {
@@ -531,20 +532,23 @@ namespace CnoEvil.Components
 
             if (radarOn)
             {
-                Vector3 ownPos = own.transform.position;
+                PhysRWRReceiver rwr = PhysRWRReceiver.Get(own);
+                float jitter = rwr != null ? rwr.EffectiveBearingJitterDegrees : 0f;
                 float heading = HeadingDeg(own.transform);
-                for (int i = 0; i < _jams.Sources.Count; i++)
+                for (int i = 0; rwr != null && i < _jams.Sources.Count; i++)
                 {
                     JamTracker.Source j = _jams.Sources[i];
-                    Vector3 d = j.Jammer.transform.position - ownPos;
+                    Vector3 d;
+                    if (!rwr.CanHearJammer(j.Jammer, out d)) continue;
                     float az = Mathf.DeltaAngle(heading, Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg);
-                    if (Mathf.Abs(az) > HalfAzimuth) continue;
-                    float x = az / HalfAzimuth * ScopeW * 0.5f;
                     // jamAmount is the pod falloff times its power fraction (0..1)
                     float chance = Mathf.Lerp(0.25f, 1f, Mathf.Clamp01(j.Amount));
                     for (int k = 0; k < StrobeTries; k++)
                     {
                         if (Random.value > chance) continue;
+                        float measuredAz = az + Random.Range(-jitter, jitter);
+                        if (Mathf.Abs(measuredAz) > HalfAzimuth) continue;
+                        float x = measuredAz / HalfAzimuth * ScopeW * 0.5f;
                         int s = _nextStrobe;
                         _nextStrobe = (_nextStrobe + 1) % MaxStrobes;
                         _strobes[s].rectTransform.anchoredPosition = new Vector2(x + Random.Range(-1.5f, 1.5f), Random.Range(-0.5f, 0.5f) * ScopeH);
@@ -572,20 +576,18 @@ namespace CnoEvil.Components
         }
 
         /// <summary>
-        /// Own sensor contact: the position of the last detection. Without one in the last 0.5 s: the datalink
-        /// report, else the last detection, both dead-reckoned to now.
+        /// Own sensor contact: the position of the last detection. Without one in the last 0.5 s: the newest of the
+        /// datalink report and the last detection, dead-reckoned to now (DisplayLogic.KnownState).
         /// </summary>
         private static void KnownState(Contact c, float now, out Vector3 position, out Vector3 velocity)
         {
-            bool ownRecent = now - c.LastOwnSensor <= 0.5f;
-            if (!ownRecent && c.Report != null && c.Report.ThreatUnit == c.Unit)
-            {
-                velocity = c.Report.EstimatedVelocity;
-                position = c.Report.EstimatedPosition.ToLocalPosition() + velocity * Mathf.Max(0f, Time.time - c.Report.LastPingTime);
-                return;
-            }
-            velocity = c.SensorVel;
-            position = c.SensorPos + (ownRecent ? Vector3.zero : velocity * Mathf.Max(0f, now - c.LastOwnSensor));
+            DatalinkThreatEntry r = c.Report;
+            bool hasReport = r != null && r.ThreatUnit == c.Unit;
+            GlobalPosition known;
+            DisplayLogic.KnownState(c.SensorPos, c.SensorVel, c.LastOwnSensor,
+                hasReport, hasReport ? r.EstimatedPosition : default(GlobalPosition), hasReport ? r.EstimatedVelocity : Vector3.zero,
+                hasReport ? r.LastPingTime : 0f, now, out known, out velocity);
+            position = known.ToLocalPosition();
         }
     }
 }

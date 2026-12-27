@@ -29,6 +29,9 @@ namespace CnoEvil.Core
             public float StartTime;
             public bool Locked;
             public bool EverLocked;
+            public bool TargetKnown;         // HasTarget has a value
+            public bool HasTarget;
+            public SeekerReturnLog Return;
         }
 
         private sealed class TrackState
@@ -116,11 +119,12 @@ namespace CnoEvil.Core
 
                 Unit target = state.Target;
                 bool targetThere = target != null;
-                EvilLog.Write(LogCat.Missile, "end {0} after {1:F1} s: target {2}, {3}, seeker lock {4}",
+                EvilLog.Write(LogCat.Missile, "end {0} after {1:F1} s: target {2}, {3}, seeker lock {4}{5}",
                     state.Label, Time.timeSinceLevelLoad - state.StartTime, EvilLog.Name(target),
                     targetThere ? string.Format("distance {0:F0} m{1}", Vector3.Distance(missile.transform.position, target.transform.position),
                         target.disabled ? ", target disabled" : "") : "target gone",
-                    state.EverLocked ? "achieved" : "never");
+                    state.EverLocked ? "achieved" : "never",
+                    state.Return.Current != SeekerLoss.None ? ", last cause: " + SeekerReturnLog.Text(state.Return.Current) : "");
             }
             catch (Exception ex)
             {
@@ -129,7 +133,17 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
-        /// Plugin Update: seeker lock and loss of the missiles in flight.
+        /// Result of a seeker evaluation: None = it has a return, else the cause of the loss. Tick writes the changes.
+        /// </summary>
+        public static void SeekerReturn(Missile missile, SeekerLoss loss)
+        {
+            if (!EvilLog.On(LogCat.Missile) || (object)missile == null) return;
+            MissileState state;
+            if (s_missiles.TryGetValue(missile.GetInstanceID(), out state)) state.Return.Report(loss);
+        }
+
+        /// <summary>
+        /// Plugin Update: seeker lock and loss, return and target of the missiles in flight.
         /// </summary>
         public static void Tick()
         {
@@ -146,13 +160,52 @@ namespace CnoEvil.Core
                 if (missile == null || !s_missiles.TryGetValue(missile.GetInstanceID(), out state)) continue;
 
                 bool locked = SeekerDispersionHelper.IsSeekerTerminalLocked(missile);
-                if (locked == state.Locked) continue;
-                state.Locked = locked;
-                if (locked) state.EverLocked = true;
-                EvilLog.Write(LogCat.Missile, "{0} seeker {1} after {2:F1} s, target distance {3:F0} m",
-                    state.Label, locked ? "lock" : "lock lost", Time.timeSinceLevelLoad - state.StartTime,
-                    state.Target != null ? Vector3.Distance(missile.transform.position, state.Target.transform.position) : 0.0f);
+                if (locked != state.Locked)
+                {
+                    state.Locked = locked;
+                    if (locked)
+                    {
+                        state.EverLocked = true;
+                        // The radar seekers report each evaluation; the other seekers report only a loss
+                        if (state.Return.Current != SeekerLoss.MemoryCoast) state.Return.Current = SeekerLoss.None;
+                        WriteSeeker(missile, state, "seeker lock", null);
+                    }
+                    else
+                    {
+                        WriteSeeker(missile, state, "seeker lock lost", LossCause(state));
+                    }
+                }
+
+                // Return of the ARH and SARH seekers with the cause; a new cause gives a new line
+                if (state.Return.TakeChange())
+                {
+                    if (state.Return.Current == SeekerLoss.None) WriteSeeker(missile, state, "seeker return", null);
+                    else WriteSeeker(missile, state, "seeker return lost", LossCause(state));
+                }
+
+                bool hasTarget = !missile.targetID.NotValid;
+                if (state.TargetKnown && hasTarget != state.HasTarget)
+                {
+                    if (hasTarget) WriteSeeker(missile, state, "target set", null);
+                    else WriteSeeker(missile, state, "target dropped", LossCause(state));
+                }
+                state.TargetKnown = true;
+                state.HasTarget = hasTarget;
             }
+        }
+
+        private static string LossCause(MissileState state)
+        {
+            SeekerLoss loss = state.Return.Current;
+            return SeekerReturnLog.Text(loss == SeekerLoss.None ? SeekerLoss.Unknown : loss);
+        }
+
+        private static void WriteSeeker(Missile missile, MissileState state, string change, string cause)
+        {
+            EvilLog.Write(LogCat.Missile, "{0} {1} after {2:F1} s, target distance {3:F0} m{4}{5}",
+                state.Label, change, Time.timeSinceLevelLoad - state.StartTime,
+                state.Target != null ? Vector3.Distance(missile.transform.position, state.Target.transform.position) : 0.0f,
+                cause != null ? ", cause: " : "", cause ?? "");
         }
 
         // AI

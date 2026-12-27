@@ -112,7 +112,7 @@ namespace CnoEvil.Core
                 if (TryGetBearing(own, missile, out direction) || TryGetBearing(own, missile.owner, out direction))
                     return (own.transform.position + direction * BearingOnlyRange).ToGlobalPosition();
                 // Not heard at this moment: the last known place, else the warning has no place at all
-                return w.Position != Vector3.zero ? w.Position.ToGlobalPosition() : own.GlobalPosition();
+                return w.HasPosition ? w.Position : own.GlobalPosition();
             }
             catch (Exception ex)
             {

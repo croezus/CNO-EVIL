@@ -536,7 +536,7 @@ namespace CnoEvil.Components
             if (hq != null && ThreatClassification.IsTrackedThreat(primary, hq)) RWRTriangulationProcessor.TryPeekTrack(hq, primary, out track);
             IdentTier tier = IdentTier.High;
             string q = string.Empty;
-            Vector3 pos = primary.transform.position;
+            Vector3 pos;
             // Same switch as the HMD target info
             bool degrade = CnoEvilConfig.EnableHMDTargetIdentDegradation.Value;
             if (track != null && degrade)
@@ -552,6 +552,21 @@ namespace CnoEvil.Components
                     return;
                 }
                 pos = estimate.ToLocalPosition();
+            }
+            else if (hq == null)
+            {
+                pos = primary.transform.position;
+            }
+            else
+            {
+                // No track, or no degradation: the vanilla known position, as on the HUD
+                GlobalPosition known;
+                if (!hq.TryGetKnownPosition(primary, out known))
+                {
+                    SetText(_tgtInfo, string.Format("{0} {1}\nBRG ---\nRNG ---", TargetIdentification.GetLabel(primary, tier), q));
+                    return;
+                }
+                pos = known.ToLocalPosition();
             }
 
             Vector3 d = pos - Aircraft.transform.position;

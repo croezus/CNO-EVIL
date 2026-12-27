@@ -21,6 +21,7 @@ namespace CnoEvil.Patches
         private static readonly Func<Missile, Unit> getMissileTarget = FastReflection.CreateFieldGetter<Missile, Unit>("target");
         private static readonly Func<MissileSeeker, Unit> getSeekerTarget = FastReflection.CreateFieldGetter<MissileSeeker, Unit>("targetUnit");
         private static readonly Func<ARHSeeker, bool> f_arhLock = FastReflection.CreateFieldGetter<ARHSeeker, bool>("radarLockEstablished");
+        private static readonly Func<ARHSeeker, float> f_arhStrength = FastReflection.CreateFieldGetter<ARHSeeker, float>("returnStrength");
         private static readonly Func<OpticalSeeker, bool> f_optVisual = FastReflection.CreateFieldGetter<OpticalSeeker, bool>("hasVisual");
         private static readonly Func<OpticalSeekerCruiseMissile, bool> f_cruiseTerminal = FastReflection.CreateFieldGetter<OpticalSeekerCruiseMissile, bool>("terminalMode");
         private static readonly Func<OpticalSeekerBomb, bool> f_bombVisual = FastReflection.CreateFieldGetter<OpticalSeekerBomb, bool>("hasVisual");
@@ -44,10 +45,10 @@ namespace CnoEvil.Patches
         /// <summary>
         /// World position the missile is steering to before terminal seeker lock. Cruise missile: the seeker datum
         /// (Missile.aimPoint is the vanilla terrain waypoint, a moving point about 6 s ahead of the missile).
-        /// Other seekers: the target plus the launch dispersion drawn from the faction's track quality, else the
-        /// missile's own aim point, else the target.
+        /// Other seekers: the known target position (faction estimate) plus the launch dispersion, else the missile's own
+        /// aim point (DisplayLogic.UsesDispersedAim). Never the true position of the target.
         /// </summary>
-        public static bool TryGetGuidanceAimPoint(Missile missile, Unit target, out Vector3 worldPos)
+        public static bool TryGetGuidanceAimPoint(Missile missile, bool hasEstimate, GlobalPosition targetEstimate, out Vector3 worldPos)
         {
             worldPos = Vector3.zero;
             if (missile == null) return false;
@@ -63,11 +64,11 @@ namespace CnoEvil.Patches
                 }
             }
 
-            bool hasTarget = target != null && !target.disabled;
             Vector3 disp;
-            if (hasTarget && TrackUncertaintyCalculator.TryGetMissileDispersion(missile, out disp) && disp != Vector3.zero)
+            bool hasDispersion = TrackUncertaintyCalculator.TryGetMissileDispersion(missile, out disp) && disp != Vector3.zero;
+            if (DisplayLogic.UsesDispersedAim(MunitionCatalog.IgnoresDatum(MunitionCatalog.Get(missile)), hasDispersion, hasEstimate))
             {
-                worldPos = target.transform.position + new Vector3(disp.x, 0f, disp.z);
+                worldPos = targetEstimate.ToLocalPosition() + new Vector3(disp.x, 0f, disp.z);
                 return true;
             }
             // Mirror client: the missile guides on the host; its aim point comes from MissileSync
@@ -80,11 +81,6 @@ namespace CnoEvil.Patches
             if (TryGetSteerPoint(missile, out steer))
             {
                 worldPos = steer.ToLocalPosition();
-                return true;
-            }
-            if (hasTarget)
-            {
-                worldPos = target.transform.position;
                 return true;
             }
             return false;
@@ -323,12 +319,21 @@ namespace CnoEvil.Patches
         }
 
         /// <summary>
+        /// A submunition at its release (GS25 of CBO-400 and GBM-500LR): the owner is the carrier until the next physics
+        /// step. The carrier released it with the target in view, so it gets no launch miss of its own (A-044).
+        /// </summary>
+        public static bool IsReleasedByCarrier(Missile missile)
+        {
+            return missile != null && missile.owner is Missile;
+        }
+
+        /// <summary>
         /// Datum at launch (seeker Initialize postfix): the faction track + dispersion, else the vanilla datum +
         /// dispersion. No change for a target the mod does not guide. Y stays at the target level of the datum.
         /// </summary>
         public static void ApplyLaunchDatum(Missile missile, Unit target, ref GlobalPosition knownPos, ref Vector3 knownVel)
         {
-            if (!IsModGuided(missile, target)) return;
+            if (!IsModGuided(missile, target) || IsReleasedByCarrier(missile)) return;
 
             GlobalPosition trackPos;
             Vector3 trackVel;
@@ -416,6 +421,20 @@ namespace CnoEvil.Patches
             return target;
         }
 
+        /// <summary>
+        /// The missile needs no more support of its launcher: the ARH seeker locked once (vanilla then leaves DatalinkMode
+        /// for good, also when the seeker loses the target later); every other seeker: it holds a lock now.
+        /// </summary>
+        public static bool HasSeekerGoneActive(Missile missile)
+        {
+            ARHSeeker arh = GetSeeker(missile) as ARHSeeker;
+            if (arh != null) return f_arhLock != null && f_arhLock(arh);
+            return IsSeekerTerminalLocked(missile);
+        }
+
+        /// <summary>
+        /// The seeker holds a lock now. An ARH seeker without a return has none (RadarSeekerLogic.IsArhLocked).
+        /// </summary>
         public static bool IsSeekerTerminalLocked(Missile missile)
         {
             if (missile == null) return false;
@@ -428,7 +447,8 @@ namespace CnoEvil.Patches
             ARHSeeker arh = seeker as ARHSeeker;
             if (arh != null)
             {
-                return f_arhLock != null && f_arhLock(arh);
+                return f_arhLock != null && f_arhStrength != null &&
+                       RadarSeekerLogic.IsArhLocked(f_arhLock(arh), f_arhStrength(arh), arh.GetRadarParams().minSignal, !missile.targetID.NotValid);
             }
             OpticalSeeker opt = seeker as OpticalSeeker;
             if (opt != null)
@@ -438,7 +458,7 @@ namespace CnoEvil.Patches
             OpticalSeekerCruiseMissile cruise = seeker as OpticalSeekerCruiseMissile;
             if (cruise != null)
             {
-                return f_cruiseTerminal != null && f_cruiseTerminal(cruise);
+                return f_cruiseTerminal != null && SeekerLogic.IsCruiseLocked(f_cruiseTerminal(cruise), !missile.targetID.NotValid);
             }
             OpticalSeekerBomb bomb = seeker as OpticalSeekerBomb;
             if (bomb != null)
@@ -469,8 +489,9 @@ namespace CnoEvil.Patches
             IRSeeker ir = seeker as IRSeeker;
             if (ir != null)
             {
-                return f_irAchievedLock != null && f_irAchievedLock(ir) &&
-                       f_irTarget != null && f_irTarget(ir) != null;
+                if (f_irAchievedLock == null || f_irTarget == null) return false;
+                IRSource source = f_irTarget(ir);
+                return SeekerLogic.IsIrLocked(f_irAchievedLock(ir), source != null && source.transform != null, source != null && source.flare);
             }
             return false;
         }
@@ -494,7 +515,7 @@ namespace CnoEvil.Patches
             if (target == null) target = GetTargetForMissile(missile);
             if (target == null) return Vector3.zero;
 
-            if (!IsModGuided(missile, target))
+            if (!IsModGuided(missile, target) || IsReleasedByCarrier(missile))
             {
                 TrackUncertaintyCalculator.RegisterMissileDispersion(missile, Vector3.zero);
                 return Vector3.zero;
@@ -536,8 +557,8 @@ namespace CnoEvil.Patches
         /// <summary>
         /// CEP (m) a weapon fired now on this track can expect (AI launch check). 0 when track dispersion is off.
         /// The datum CEP (LaunchCep); in memory also, in quadrature, the 1-sigma error of a fix centre datum and the
-        /// dead-reckoning drift the faction expects since the datum was written (GetMemoryDriftSpeed, at most the forget
-        /// displacement). The faction does not know the true target motion.
+        /// dead-reckoning drift the faction expects since the datum was written (GetMemoryDriftSpeed; the memory
+        /// time limits it). The faction does not know the true target motion.
         /// </summary>
         public static float PredictLaunchCep(TriangulationTrack track, Unit target, float launchDistance)
         {

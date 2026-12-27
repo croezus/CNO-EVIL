@@ -185,10 +185,11 @@ namespace CnoEvil.Core
             if (s_batteryUnitCache == null) s_batteryUnitCache = new Dictionary<int, Component>();
             int id = unit.GetInstanceID();
             Component comp;
-            if (!s_batteryUnitCache.TryGetValue(id, out comp))
+            if (!s_batteryUnitCache.TryGetValue(id, out comp) || comp == null)
             {
+                // A missing component is not cached: the plugin can add it after the first query (A-092)
                 comp = unit.GetComponent(s_batteryUnitType);
-                s_batteryUnitCache[id] = comp;
+                if (comp != null) s_batteryUnitCache[id] = comp;
             }
             return comp;
         }
@@ -199,10 +200,10 @@ namespace CnoEvil.Core
             if (s_shotLifetimeCache == null) s_shotLifetimeCache = new Dictionary<int, Component>();
             int id = missile.GetInstanceID();
             Component comp;
-            if (!s_shotLifetimeCache.TryGetValue(id, out comp))
+            if (!s_shotLifetimeCache.TryGetValue(id, out comp) || comp == null)
             {
                 comp = missile.GetComponent(s_shotLifetimeType);
-                s_shotLifetimeCache[id] = comp;
+                if (comp != null) s_shotLifetimeCache[id] = comp;
             }
             return comp;
         }

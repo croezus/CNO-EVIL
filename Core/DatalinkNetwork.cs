@@ -883,12 +883,13 @@ namespace CnoEvil.Core
             {
                 MissilePicture.Sighting s = kv.Value;
                 if (s.Time < now || kv.Key == null || kv.Key.disabled || kv.Key.owner == rec.Aircraft) continue;
-                float distToRecipient = Vector3.Distance(s.Position, recipientPos);
+                Vector3 missilePos = s.Position.ToLocalPosition();
+                float distToRecipient = Vector3.Distance(missilePos, recipientPos);
                 if (distToRecipient > MissileRelayRange) continue;
                 // The recipient's own radar contact is not a datalink relay
                 if (s.Spotter == rec.Aircraft) continue;
 
-                RelayToPlayer(rec.Rwr, s.Spotter, kv.Key, s.Position, s.Velocity, true);
+                RelayToPlayer(rec.Rwr, s.Spotter, kv.Key, missilePos, s.Velocity, true);
 
                 if (!telemetryWanted) continue;
                 RelayedMissileAlertSnapshot mSnap = RentSnapshot(s_missileAlertPool, LatestTelemetry.RelayedMissileAlerts.Count);

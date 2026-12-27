@@ -41,10 +41,12 @@ namespace CnoEvil.Core
         /// transmitterPos: the seeker itself (ARH, activeSeeker) or the illuminator (SARH); a decoy repeats that signal.
         /// hojMode: the seeker homes on the jam strobe. Then chaff has no effect, but a decoy is an emitter in the beam and
         /// competes without a range gate.
+        /// targetRejected: the notch filters the target echo out. A held capture then has no competing target echo, and only a
+        /// decoy can make a new capture (RadarSeekerLogic.MayCapture).
         /// </summary>
         public static bool Evaluate(int missileId, Vector3 seekerPos, Vector3 seekerVel, Vector3 targetPos, Vector3 targetVel,
             float targetRcs, float jamTolerance, bool hasClutterBackground, Vector3 transmitterPos, bool activeSeeker,
-            bool hojMode, out ChaffCloud cloud)
+            bool hojMode, bool targetRejected, out ChaffCloud cloud)
         {
             cloud = null;
             ChaffCloudRegistry.Prune();
@@ -54,7 +56,8 @@ namespace CnoEvil.Core
             if (hasState && state.Cloud != null)
             {
                 if (state.Cloud.Id == state.CloudId && state.Cloud.Alive && (state.Cloud.IsDecoy || !hojMode) &&
-                    StillHolds(state.Cloud, seekerPos, seekerVel, targetPos, targetVel, targetRcs, transmitterPos, activeSeeker))
+                    StillHolds(state.Cloud, seekerPos, seekerVel, targetPos, targetVel, targetRcs, hasClutterBackground, transmitterPos,
+                        activeSeeker, hojMode, targetRejected))
                 {
                     cloud = state.Cloud;
                     return true;
@@ -63,50 +66,15 @@ namespace CnoEvil.Core
                 return false;
             }
 
-            List<ChaffCloud> clouds = ChaffCloudRegistry.Clouds;
-            if (clouds.Count == 0) return false;
-
-            Vector3 toTarget = targetPos - seekerPos;
-            float targetRange = toTarget.magnitude;
+            if (ChaffCloudRegistry.Clouds.Count == 0) return false;
+            float targetRange = Vector3.Distance(seekerPos, targetPos);
             if (targetRange < 1.0f) return false;
-            Vector3 targetDir = toTarget / targetRange;
-            float targetRadial = Vector3.Dot(targetVel - seekerVel, targetDir);
-            float cosHalfBeam = Mathf.Cos(0.5f * CnoEvilConfig.ChaffSeekerBeamwidth_deg.Value * Mathf.Deg2Rad);
-            float rangeGate = CnoEvilConfig.ChaffSeekerRangeGate_m.Value;
-            bool chaffOn = CnoEvilConfig.ChaffEnabled.Value && !hojMode;
-            bool decoyOn = CnoEvilConfig.DecoyEnabled.Value;
 
-            float chaffTotal = 0.0f;
-            float bestRcs = 0.0f;
-            ChaffCloud best = null;
-            for (int i = 0; i < clouds.Count; i++)
-            {
-                ChaffCloud c = clouds[i];
-                if (c.IsDecoy ? !decoyOn : !chaffOn) continue;
-                Vector3 toCloud = c.Position - seekerPos;
-                float cloudRange = toCloud.magnitude;
-                if (cloudRange < 1.0f) continue;
-                // A seeker that homes on jam has no range gate
-                if (!hojMode && Mathf.Abs(cloudRange - targetRange) > rangeGate) continue;
-                if (!hojMode && c.IsDecoy && LeadingEdgeRejects(activeSeeker, cloudRange, targetRange)) continue;
-                Vector3 cloudDir = toCloud / cloudRange;
-                if (Vector3.Dot(cloudDir, targetDir) < cosHalfBeam) continue;
-
-                // A decoy repeats the signal coherently with the Doppler of the aircraft: it passes the velocity gate and the notch
-                float rcs = c.IsDecoy
-                    ? c.EquivalentRcs(Vector3.Distance(c.Position, transmitterPos))
-                    : c.Rcs * DopplerFactor(c, cloudDir, seekerVel, targetRadial, hasClutterBackground);
-                chaffTotal += rcs;
-                if (rcs > bestRcs)
-                {
-                    bestRcs = rcs;
-                    best = c;
-                }
-            }
-            if (best == null || chaffTotal <= 0.0f) return false;
-
-            float share = chaffTotal / (chaffTotal + Mathf.Max(0.0f, targetRcs));
-            if (share < Threshold(missileId, best.Id, jamTolerance)) return false;
+            ChaffCloud best;
+            float chaffTotal = CellEcho(null, seekerPos, seekerVel, targetPos, targetVel, hasClutterBackground, transmitterPos,
+                activeSeeker, hojMode, targetRejected, out best);
+            if (best == null ||
+                !RadarSeekerLogic.CapturesCell(chaffTotal, targetRcs, Threshold(missileId, best.Id, jamTolerance))) return false;
 
             state.Cloud = best;
             state.CloudId = best.Id;
@@ -116,7 +84,7 @@ namespace CnoEvil.Core
             if (EvilLog.On(LogCat.EW))
             {
                 EvilLog.Write(LogCat.EW, "{0} captured seeker {1}: echo {2:F5} m2, target {3:F5} m2, share {4:F2}, range {5:F0} m{6}",
-                    best.IsDecoy ? "Decoy" : "Chaff", missileId, chaffTotal, targetRcs, share, targetRange, hojMode ? ", HOJ" : "");
+                    best.IsDecoy ? "Decoy" : "Chaff", missileId, chaffTotal, targetRcs, chaffTotal / (chaffTotal + Mathf.Max(0.0f, targetRcs)), targetRange, hojMode ? ", HOJ" : "");
             }
             return true;
         }
@@ -164,6 +132,15 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
+        /// The last evaluation left the seeker of this missile on a cloud or decoy.
+        /// </summary>
+        public static bool IsCaptured(int missileId)
+        {
+            CaptureState state;
+            return s_states.TryGetValue(missileId, out state) && state.Cloud != null;
+        }
+
+        /// <summary>
         /// The seeker of this missile tracks this cloud now.
         /// </summary>
         public static bool IsHeldBy(int missileId, ChaffCloud cloud, int cloudId)
@@ -202,25 +179,83 @@ namespace CnoEvil.Core
         /// Leading-edge range tracking of an active seeker (DecoyLeadingEdgeRejection): a decoy more than half the range gate
         /// behind the target is ignored, because the target echo arrives first. A repeater cannot answer before it hears the pulse.
         /// </summary>
-        internal static bool LeadingEdgeRejects(bool activeSeeker, float decoyRange, float targetRange)
+        public static bool LeadingEdgeRejects(bool activeSeeker, float decoyRange, float targetRange)
         {
             return activeSeeker && CnoEvilConfig.DecoyLeadingEdgeRejection.Value &&
                    decoyRange - targetRange > 0.5f * CnoEvilConfig.ChaffSeekerRangeGate_m.Value;
         }
 
         /// <summary>
+        /// Echo (m2) of all clouds and decoys that compete in the target cell: beam and range gate around the target, after
+        /// the Doppler filter. best = the strongest one. held = the cloud that the gate already tracks (null for a free
+        /// seeker): it counts with its full echo.
+        /// </summary>
+        private static float CellEcho(ChaffCloud held, Vector3 seekerPos, Vector3 seekerVel, Vector3 targetPos, Vector3 targetVel,
+            bool hasClutterBackground, Vector3 transmitterPos, bool activeSeeker, bool hojMode, bool targetRejected, out ChaffCloud best)
+        {
+            best = null;
+            Vector3 toTarget = targetPos - seekerPos;
+            float targetRange = Mathf.Max(1.0f, toTarget.magnitude);
+            Vector3 targetDir = toTarget / targetRange;
+            float targetRadial = Vector3.Dot(targetVel - seekerVel, targetDir);
+            float cosHalfBeam = Mathf.Cos(0.5f * CnoEvilConfig.ChaffSeekerBeamwidth_deg.Value * Mathf.Deg2Rad);
+            float rangeGate = CnoEvilConfig.ChaffSeekerRangeGate_m.Value;
+            bool chaffOn = CnoEvilConfig.ChaffEnabled.Value && !hojMode;
+            bool decoyOn = CnoEvilConfig.DecoyEnabled.Value;
+
+            List<ChaffCloud> clouds = ChaffCloudRegistry.Clouds;
+            float total = 0.0f;
+            float bestRcs = 0.0f;
+            for (int i = 0; i < clouds.Count; i++)
+            {
+                ChaffCloud c = clouds[i];
+                float rcs;
+                if (c == held)
+                {
+                    rcs = c.EquivalentRcs(Vector3.Distance(c.Position, transmitterPos));
+                }
+                else
+                {
+                    if (!RadarSeekerLogic.MayCapture(c.IsDecoy, targetRejected, chaffOn, decoyOn)) continue;
+                    Vector3 toCloud = c.Position - seekerPos;
+                    float cloudRange = toCloud.magnitude;
+                    if (cloudRange < 1.0f) continue;
+                    // A seeker that homes on jam has no range gate
+                    if (!hojMode && Mathf.Abs(cloudRange - targetRange) > rangeGate) continue;
+                    if (!hojMode && c.IsDecoy && LeadingEdgeRejects(activeSeeker, cloudRange, targetRange)) continue;
+                    Vector3 cloudDir = toCloud / cloudRange;
+                    if (Vector3.Dot(cloudDir, targetDir) < cosHalfBeam) continue;
+
+                    // A decoy repeats the signal coherently with the Doppler of the aircraft: it passes the velocity gate and the notch
+                    rcs = c.IsDecoy
+                        ? c.EquivalentRcs(Vector3.Distance(c.Position, transmitterPos))
+                        : c.Rcs * DopplerFactor(c, cloudDir, seekerVel, targetRadial, hasClutterBackground);
+                }
+                total += rcs;
+                if (rcs > bestRcs)
+                {
+                    bestRcs = rcs;
+                    best = c;
+                }
+            }
+            return total;
+        }
+
+        /// <summary>
         /// The captured gate stays on the cloud (or decoy) while it is in front of the missile, still has an echo, and the
-        /// target echo in its cell (beam, range and velocity gate around it) is not larger. An active seeker that tracks
-        /// the leading edge goes back to the target when the target is in the decoy cell well in front of the decoy.
+        /// target echo in its cell (beam, range and velocity gate around it) is not larger than the echo of all clouds there
+        /// (CellEcho). An active seeker that tracks the leading edge goes back to the target when the target is in the decoy
+        /// cell well in front of the decoy; a seeker that homes on jam has no range tracker, as for the capture.
         /// </summary>
         private static bool StillHolds(ChaffCloud cloud, Vector3 seekerPos, Vector3 seekerVel, Vector3 targetPos, Vector3 targetVel,
-            float targetRcs, Vector3 transmitterPos, bool activeSeeker)
+            float targetRcs, bool hasClutterBackground, Vector3 transmitterPos, bool activeSeeker, bool hojMode, bool targetRejected)
         {
             float cloudRcs = cloud.EquivalentRcs(Vector3.Distance(cloud.Position, transmitterPos));
             if (cloudRcs <= 0.0f) return false;
             Vector3 toCloud = cloud.Position - seekerPos;
             float cloudRange = toCloud.magnitude;
             if (cloudRange < 1.0f || Vector3.Dot(toCloud, seekerVel) <= 0.0f) return false;
+            if (targetRejected) return true;
             Vector3 cloudDir = toCloud / cloudRange;
 
             Vector3 toTarget = targetPos - seekerPos;
@@ -234,20 +269,26 @@ namespace CnoEvil.Core
             if (cloud.IsDecoy)
             {
                 // The repeater copies the target Doppler: only the leading edge and the echo power separate them
-                return !LeadingEdgeRejects(activeSeeker, cloudRange, targetRange) && targetRcs <= cloudRcs;
+                if (!hojMode && LeadingEdgeRejects(activeSeeker, cloudRange, targetRange)) return false;
+            }
+            else
+            {
+                float cloudRadial = Vector3.Dot(cloud.Velocity - seekerVel, cloudDir);
+                float targetRadial = Vector3.Dot(targetVel - seekerVel, targetDir);
+                if (Mathf.Abs(targetRadial - cloudRadial) > CnoEvilConfig.ChaffSeekerVelocityGate_mps.Value) return true;
             }
 
-            float cloudRadial = Vector3.Dot(cloud.Velocity - seekerVel, cloudDir);
-            float targetRadial = Vector3.Dot(targetVel - seekerVel, targetDir);
-            bool targetInGate = Mathf.Abs(targetRadial - cloudRadial) <= CnoEvilConfig.ChaffSeekerVelocityGate_mps.Value;
-            return !targetInGate || targetRcs <= cloudRcs;
+            ChaffCloud best;
+            float cellRcs = CellEcho(cloud, seekerPos, seekerVel, targetPos, targetVel, hasClutterBackground, transmitterPos,
+                activeSeeker, hojMode, false, out best);
+            return RadarSeekerLogic.HoldsCell(cellRcs, targetRcs, CnoEvilConfig.ChaffCaptureRatioMin.Value);
         }
 
         /// <summary>
         /// Capture threshold of one missile against one cloud: uniform between ChaffCaptureRatioMin and 0.95 (a hash of the two
         /// ids, so it is the same on every evaluation), then raised by the seeker jam tolerance: 1 - (1 - t) / (1 + tolerance).
         /// </summary>
-        internal static float Threshold(int missileId, int cloudId, float jamTolerance)
+        public static float Threshold(int missileId, int cloudId, float jamTolerance)
         {
             uint h = unchecked((uint)missileId * 2654435761u ^ (uint)cloudId * 2246822519u);
             h ^= h >> 15;

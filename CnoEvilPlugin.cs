@@ -36,7 +36,7 @@ namespace CnoEvil
     {
         public const string ModGuid = "com.cnoevil.nuclearoption.overhaul";
         public const string ModName = "CNO-EVIL";
-        public const string ModVersion = "1.1.9";
+        public const string ModVersion = "1.2.0";
 
         public static CnoEvilPlugin Instance { get; private set; }
         public static ManualLogSource Log { get; private set; }
@@ -97,7 +97,9 @@ namespace CnoEvil
             }
             if (CnoEvil.Core.RtsaCompat.Installed)
             {
-                Log.LogInfo("Revert To Stone Age found: its radar blind cone and horizon reject targets before CNO-EVIL detection; its clutter scale applies only with CNO-EVIL off.");
+                Log.LogInfo(CnoEvil.Core.RtsaCompat.HasRadarPatch
+                    ? "Revert To Stone Age found: its radar blind cone and horizon reject targets before CNO-EVIL detection; its clutter scale applies only with CNO-EVIL off."
+                    : "Revert To Stone Age found: its turret, laser, salvo and missile malfunction rules apply together with CNO-EVIL.");
             }
             if (CnoEvil.Core.ColdWarCompat.SamPackInstalled)
             {
@@ -186,12 +188,15 @@ namespace CnoEvil
             CnoEvil.Components.PhysRWRReceiver.ClearAll();
             CnoEvil.Patches.DynamicMapPatches.ClearAll();
             CnoEvil.Patches.NozzleGaugePatches.ClearAll();
+            CnoEvil.Patches.TargetInfoText.ClearAll();
+            CnoEvil.Patches.ThreatListPatches.ClearAll();
             CnoEvil.Patches.ARHSeeker_GetRadarReturn_Patch.ClearAllCoastTimers();
             CnoEvil.Patches.SARHSeeker_GetTrackingStrength_Patch.ClearAllCoastTimers();
             CnoEvil.Patches.SeekerDispersionHelper.ClearAll();
             CnoEvil.Core.MunitionRCSDatabase.ClearAll();
             CnoEvil.Core.ShipRcsDatabase.ClearAll();
             CnoEvil.Core.ShipRadarReturn.ClearAll();
+            CnoEvil.Core.RadarHeight.ClearAll();
             CnoEvil.Core.MunitionCatalog.ClearCache();
             CnoEvil.Core.MissileThreatInference.ClearAll();
             CnoEvil.Core.MissilePicture.ClearAll();

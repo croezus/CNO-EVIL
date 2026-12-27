@@ -433,7 +433,7 @@ namespace CnoEvil.Core
         /// pattern at the angle between the direct and the reflected ray; reflection phase pi.
         /// No divergence factor: the effective heights go to 0 at the horizon, so the loss grows toward the horizon
         /// (the trend of the diffraction region). The surface is the ground or sea under the target
-        /// (targetPos.y - targetHeightAgl). Returns 1 when MultipathEnabled is off or the target or antenna is not above
+        /// (targetPos.y - targetHeightAgl). Returns 1 when MultipathEnabled is off or the antenna is not above
         /// the surface, or the specular point is beyond the horizon.
         /// </summary>
         public static float MultipathPowerFactor(Vector3 antennaPos, Vector3 targetPos, float targetHeightAgl, float wavelengthMeters, float antennaGainLinear)
@@ -441,9 +441,10 @@ namespace CnoEvil.Core
             if (!CnoEvilConfig.MultipathEnabled.Value || wavelengthMeters <= 0.0f) return 1.0f;
 
             double surfaceY = targetPos.y - targetHeightAgl;
-            double hT = targetHeightAgl;
+            // Under 0.5 m the target keeps the loss of 0.5 m: no step to free space at the surface
+            double hT = Math.Max(0.5, targetHeightAgl);
             double hA = antennaPos.y - surfaceY;
-            if (hT < 0.5 || hA < 0.5) return 1.0f;
+            if (hA < 0.5) return 1.0f;
 
             double dx = targetPos.x - antennaPos.x;
             double dz = targetPos.z - antennaPos.z;
@@ -502,7 +503,7 @@ namespace CnoEvil.Core
         public static float MultipathTwoWay(Vector3 antennaPos, Unit target, float wavelengthMeters, float antennaGainLinear)
         {
             if (target == null || target is Ship) return 1.0f;
-            float f2 = MultipathPowerFactor(antennaPos, target.transform.position, target.radarAlt, wavelengthMeters, antennaGainLinear);
+            float f2 = MultipathPowerFactor(antennaPos, target.transform.position, RadarHeight.Get(target), wavelengthMeters, antennaGainLinear);
             return f2 * f2;
         }
 
@@ -550,6 +551,19 @@ namespace CnoEvil.Core
         }
 
         private static readonly Func<Radar, float> f_radarCone = FastReflection.CreateFieldGetter<Radar, float>("radarCone");
+
+        /// <summary>
+        /// Velocity of the radar platform. Vanilla GetVelocity reads the body part of the radar and gives zero for a radar
+        /// without one (the nose radars of Fighter1, Multirole1, Darkreach and EW1, and Radome1): use the unit body then.
+        /// </summary>
+        public static Vector3 GetRadarVelocity(Radar radar)
+        {
+            if (radar == null) return Vector3.zero;
+            Vector3 v = radar.GetVelocity();
+            if (v.sqrMagnitude > 0.0f) return v;
+            Unit unit = radar.GetAttachedUnit();
+            return (unit != null && unit.rb != null) ? unit.rb.linearVelocity : Vector3.zero;
+        }
 
         /// <summary>
         /// Scan limit (deg) of a radar: the vanilla radarCone, a half-angle around the scanner forward axis
@@ -623,15 +637,10 @@ namespace CnoEvil.Core
             float hA = Mathf.Max(1.0f, from.y - seaY);
             float hB = Mathf.Max(1.0f, to.y - seaY);
             float a = d2 / TwoEffectiveRadius;
-            if (a > 0.0f)
+            if (IsBelowSeaHorizon(hA, hB, d2))
             {
-                float tMin = Mathf.Clamp01((a - (hB - hA)) / (2.0f * a));
-                float hMin = hA + (hB - hA) * tMin - a * tMin * (1.0f - tMin);
-                if (hMin < 0.0f)
-                {
-                    byCurvature = true;
-                    return true;
-                }
+                byCurvature = true;
+                return true;
             }
 
             // Terrain and ships: the bent path as straight segments, chord error <= PathSagToleranceMeters
@@ -660,6 +669,18 @@ namespace CnoEvil.Core
                 byCurvature = !IsSegmentBlocked(start, end, to, clearSqr);
             }
             return true;
+        }
+
+        /// <summary>
+        /// The bent 4/3 Earth path between two heights above the sea (m) goes below the sea surface.
+        /// horizontalSqr: squared horizontal distance (m2).
+        /// </summary>
+        public static bool IsBelowSeaHorizon(float hA, float hB, float horizontalSqr)
+        {
+            float a = horizontalSqr / TwoEffectiveRadius;
+            if (a <= 0.0f) return false;
+            float tMin = Mathf.Clamp01((a - (hB - hA)) / (2.0f * a));
+            return hA + (hB - hA) * tMin - a * tMin * (1.0f - tMin) < 0.0f;
         }
 
         private static bool IsSegmentBlocked(Vector3 a, Vector3 b, Vector3 targetPos, float clearSqr)

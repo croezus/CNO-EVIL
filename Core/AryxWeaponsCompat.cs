@@ -11,7 +11,7 @@ namespace CnoEvil.Core
     /// - Flare pods (ECS-16, ECS-32: AryxExternalFlareLauncher) add their flares to the first FlareEjector of the
     ///   aircraft; CountermeasureLoadout keeps this share on top of the budget.
     /// - Hardpoint add-ons (flare pods, ETS-15 targeting pod) have no WeaponStation; they are registered here for the
-    ///   store RCS (AspectRCS) and the pod flare share.
+    ///   pod flare share. Their store RCS comes from the hardpoint (AspectRCS).
     /// - The ETS-15 detector keeps its own optics; the inertial seeker (HSM-750) and the ABM seeker (R-100N) get a
     ///   munition class (MunitionCatalog).
     /// </summary>
@@ -32,8 +32,6 @@ namespace CnoEvil.Core
         private static readonly Func<object, object> f_abmSeekerAngle = FieldReader(AbmSeekerType, "seekerAngle");
         private static readonly Func<object, FlareEjector> f_flareEjector = (FlareLauncherType != null)
             ? FastReflection.CreateFieldGetter<FlareEjector>(FlareLauncherType, "flareEjector") : null;
-        private static readonly Func<Weapon, Hardpoint> f_hardpoint = FastReflection.CreateFieldGetter<Weapon, Hardpoint>("hardpoint");
-        private static readonly Func<Weapon, WeaponMount> f_mount = FastReflection.CreateFieldGetter<Weapon, WeaponMount>("mount");
 
         // Hardpoint add-ons of each unit (no WeaponStation)
         private static readonly Dictionary<Unit, List<Weapon>> s_addons = new Dictionary<Unit, List<Weapon>>();
@@ -139,16 +137,6 @@ namespace CnoEvil.Core
                 if (list[i] == null) list.RemoveAt(i);
             }
             return list;
-        }
-
-        public static Hardpoint GetHardpoint(Weapon weapon)
-        {
-            return (weapon != null && f_hardpoint != null) ? f_hardpoint(weapon) : null;
-        }
-
-        public static WeaponMount GetMount(Weapon weapon)
-        {
-            return (weapon != null && f_mount != null) ? f_mount(weapon) : null;
         }
 
         // ---------------------------------------------------------------- detectors and seekers

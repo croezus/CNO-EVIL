@@ -75,6 +75,17 @@ namespace CnoEvil.Core
             return p;
         }
 
+        /// <summary>
+        /// Point of a target for the radar path checks (radar, seekers, AI illuminator check): the top of the
+        /// superstructure of a ship, the transform of every other unit.
+        /// </summary>
+        public static Vector3 PathPoint(Unit target)
+        {
+            Ship ship = target as Ship;
+            ShipRadarReturn entry;
+            return ship != null && s_byShip.TryGetValue(ship, out entry) ? entry.GetAimPoint() : target.transform.position;
+        }
+
         private static float MeasureTopOffset(Ship ship)
         {
             float height = (ship.definition != null) ? ship.definition.height : 0.0f;

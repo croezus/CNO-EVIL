@@ -68,6 +68,37 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
+        /// Length of the beam tail past the target, as a fraction of the target distance.
+        /// </summary>
+        public const float BeyondTargetFraction = 0.25f;
+
+        /// <summary>
+        /// Range taper of the beam: 1 up to the target, cos^2 fade to 0 at targetRange * (1 + BeyondTargetFraction).
+        /// </summary>
+        public static float BeyondTargetFactor(float range, float targetRange)
+        {
+            if (range <= targetRange) return 1.0f;
+            float tail = targetRange * BeyondTargetFraction;
+            if (tail <= 0.0f) return 0.0f;
+            float t = (range - targetRange) / tail;
+            if (t >= 1.0f) return 0.0f;
+            float c = Mathf.Cos(t * Mathf.PI * 0.5f);
+            return c * c;
+        }
+
+        /// <summary>
+        /// Gain (linear) of a receiver antenna toward a jammer: Gaussian main lobe around its look direction with the beam
+        /// width of its gain, floor at the sidelobe level. cosOffAxis: cosine of the angle look direction - jammer.
+        /// </summary>
+        public static float ReceiverGain(float mainGain, float sidelobe, float cosOffAxis)
+        {
+            const float GaussBeamK = 2.7725887f; // 4 ln 2
+            float beamDeg = Mathf.Sqrt(StandoffJamming.SquareDegreesPerSphere / mainGain);
+            float u = Mathf.Acos(Mathf.Clamp(cosOffAxis, -1.0f, 1.0f)) * Mathf.Rad2Deg / beamDeg;
+            return mainGain * Mathf.Max(sidelobe, Mathf.Exp(-GaussBeamK * u * u));
+        }
+
+        /// <summary>
         /// Called after vanilla Unit.Jam. When the event is the vanilla jam of the active pod, the beam is registered
         /// and the same tick is spread over the cone.
         /// </summary>
@@ -157,7 +188,7 @@ namespace CnoEvil.Core
                 float gain = BeamGain(theta / halfAngleRad);
                 if (gain <= 0.0f) continue;
 
-                float taper = StandoffJamming.BeyondTargetFactor(d, d0);
+                float taper = BeyondTargetFactor(d, d0);
                 if (taper <= 0.0f) continue;
 
                 float amount = powerFraction * falloff.Evaluate(d) * gain * taper;

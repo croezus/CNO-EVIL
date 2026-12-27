@@ -70,7 +70,8 @@ namespace CnoEvil.Config
             "ShowMissileAimpointOnMap", "MissileAimpointPlayerOnly",
             "TacScreenEmScanRingNoise", "TargetCamMaxZoom", "EnableTargetCamIdentDegradation", "PortalUncertaintyRingScale",
             "EnableHMDThermalWindow", "HMDThermalMaxRange_m", "HMDThermalHotSpotScale",
-            "HMDThermalIrstEnabled", "HMDThermalIrstRange_m", "HMDThermalIrstZoomExponent", "HMDThermalIrstBearingError_deg"
+            "HMDThermalIrstEnabled", "HMDThermalIrstRange_m", "HMDThermalIrstZoomExponent", "HMDThermalIrstBearingError_deg",
+            "HMDThermalGroundTargets", "HMDThermalGroundHeat", "HMDThermalShipHeat"
         };
 
         private static void BuildHostEntries(ConfigFile config)

@@ -75,12 +75,7 @@ namespace CnoEvil.Core
             get
             {
                 if (!CnoEvilConfig.DecoyEnabled.Value || !CnoEvilConfig.IsModActive) return false;
-                switch (CnoEvilNet.Role)
-                {
-                    case NetRole.Authority: return !CnoEvilNet.HasClientsWithoutMod;
-                    case NetRole.Mirror: return true;
-                    default: return false;
-                }
+                return CnoEvilNet.ModStationsUsable;
             }
         }
 
@@ -248,7 +243,7 @@ namespace CnoEvil.Core
 
         // ---------------------------------------------------------------- prefab
 
-        private static float TotalLifetime()
+        internal static float TotalLifetime()
         {
             return Mathf.Max(0.0f, CnoEvilConfig.DecoyArmDelay_s.Value) + Mathf.Max(0.5f, CnoEvilConfig.DecoyActiveTime_s.Value) + FallTail_s;
         }

@@ -142,5 +142,30 @@ namespace CnoEvil.Tests
 
             Assert.Equal(10020.0f, afterRefill, 3);
         }
+
+        /// <summary>A-053: two ECM pods (left and right pylon) both report the time of the tick.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TwoJammers_EmptyTheSupplyInTheSameTimeAsOne(bool heavyUser)
+        {
+            const float dt = 0.02f;
+            const float podPower = 1.0f; // kW, below the base drain
+            System.Func<int, float> after = jammers => EcmChargeBudget.ComputeTickCharge(
+                charge: 200.0f - jammers * podPower * dt,
+                chargeBefore: 200.0f,
+                drawnBefore: jammers * podPower,
+                maxCharge: 250.0f,
+                extraCapacitance: 60.0f,
+                jammerRate: jammers * podPower,
+                jammerEnergy: jammers * podPower * dt,
+                jammerTime: jammers * dt,
+                hasHeavyUser: heavyUser,
+                dt: dt,
+                jamDurationS: 12.0f,
+                rechargeTimeS: 30.0f);
+            Assert.Equal(200.0f - (heavyUser ? 250.0f : 310.0f) / 12.0f * dt, after(1), 3);
+            Assert.Equal(after(1), after(2), 3);
+        }
     }
 }

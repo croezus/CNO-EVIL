@@ -174,7 +174,7 @@ namespace CnoEvil.Components
                 if (dir.sqrMagnitude < 0.01f) continue;
 
                 // Like the map cone: past the target by the physics taper, at most the pod range
-                float worldLength = new Vector2(to.x - from.x, to.z - from.z).magnitude * (1f + StandoffJamming.BeyondTargetFraction);
+                float worldLength = new Vector2(to.x - from.x, to.z - from.z).magnitude * (1f + JammingConeProcessor.BeyondTargetFraction);
                 if (pb.MaxRange > 0f && worldLength > pb.MaxRange) worldLength = pb.MaxRange;
                 float length = Mathf.Min(worldLength * metersToUnits, maxLength);
                 if (length < 1f) continue;

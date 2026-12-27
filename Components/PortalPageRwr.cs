@@ -232,7 +232,7 @@ namespace CnoEvil.Components
                     foreach (MissileWarningModel.Warning w in warnings.Values)
                     {
                         if (!w.Warned || !w.HasKinematics || w.Missile == null) continue;
-                        Vector3 v = w.Position - ownPos;
+                        Vector3 v = w.Position.ToLocalPosition() - ownPos;
                         float brg = Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg - heading;
                         if (v.sqrMagnitude < nearest)
                         {

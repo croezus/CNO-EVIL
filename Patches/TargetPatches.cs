@@ -60,6 +60,7 @@ namespace CnoEvil.Patches
                 int id = missile.GetInstanceID();
                 try { ARHSeeker_GetRadarReturn_Patch.ClearCoastTimer(id); } catch (Exception ex) { Fail("ArhCoast", ex); }
                 try { SARHSeeker_GetTrackingStrength_Patch.ClearCoastTimer(id); } catch (Exception ex) { Fail("SarhCoast", ex); }
+                try { RadarHeight.Forget(id); } catch (Exception ex) { Fail("RadarHeight", ex); }
                 try { ChaffSeduction.Clear(id); } catch (Exception ex) { Fail("Chaff", ex); }
                 try { DecoyDispenserSetup.ForgetMissile(id); } catch (Exception ex) { Fail("DecoyMissile", ex); }
                 try { DatalinkNetwork.DeregisterMissile(missile); } catch (Exception ex) { Fail("DatalinkMissile", ex); }
@@ -108,11 +109,12 @@ namespace CnoEvil.Patches
         private static readonly Func<TargetDetector, float> f_checkInterval = FastReflection.CreateFieldGetter<TargetDetector, float>("checkInterval");
 
         [HarmonyPostfix]
-        public static void Postfix(TargetDetector __instance, Unit target)
+        public static void Postfix(TargetDetector __instance, Unit target, bool __runOriginal)
         {
             try
             {
                 if (!CnoEvilConfig.IsModActive) return;
+                if (!__runOriginal) return; // Another mod rejected the detection: no contact (A-089)
                 if (__instance == null || __instance is Radar || target == null) return;
 
                 Unit spotter = __instance.GetAttachedUnit();

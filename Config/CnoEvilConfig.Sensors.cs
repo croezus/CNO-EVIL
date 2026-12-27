@@ -144,7 +144,7 @@ namespace CnoEvil.Config
                 "Global radar range multiplier (1.0 = calibrated, minimum 0.05). Applied as peak power x scale^4, so every radar " +
                 "(ground, airborne, ARH seeker, SARH illuminator) detects scale x farther; burn-through range against noise jamming " +
                 "grows by scale^2. The vanilla radar search still stops at 2 x the vanilla radar range.");
-            RadarSidelobeClutter_dB = Bind(c, SectionRadar, "RadarSidelobeClutter_dB", -35.0f,
+            RadarSidelobeClutter_dB = Bind(c, SectionRadar, "RadarSidelobeClutter_dB", -45.0f,
                 "Sidelobe level of an aircraft or surface radar relative to the main lobe (dB, at most 0). Sets the sidelobe ground " +
                 "clutter in look-down when the target Doppler is inside the clutter band of the moving radar (closing speed below " +
                 "the radar speed, for example tail chase), and how much jamming-pod power enters away from the main lobe. " +
@@ -323,8 +323,9 @@ namespace CnoEvil.Config
                 "Tier settings apply to aircraft spawned after a change.");
             EnableRWRBlindZones = Bind(c, SectionRwr, "EnableRWRBlindZones", true,
                 "RWR antennas are blind above ElevationMax_deg and below ElevationMin_deg of the tier (aircraft body frame).");
-            RWRStrobePersistence_s = Bind(c, SectionRwr, "RWRStrobePersistence_s", 3.0f,
-                "Seconds (minimum 0.5) an RWR threat stays on the receiver, the TacScreen and the map after its last received pulse.");
+            RWRStrobePersistence_s = Bind(c, SectionRwr, "RWRStrobePersistence_s", 5.0f,
+                "Seconds (minimum 0.5) an RWR threat stays on the receiver, the TacScreen and the map after its last received pulse. " +
+                "The radars of the game scan every 4 s: with less, the strobe goes off between two scans.");
 
             Tier1_AzimuthJitter_deg = Bind(c, SectionRwr, "Tier1_AzimuthJitter_deg", 18.0f,
                 "Tier 1 (rank 0 or 1, no radar) bearing error, +/- deg.");

@@ -108,7 +108,7 @@ namespace CnoEvil.Patches
 
             Transform scanner = __instance.GetScanPoint();
             Vector3 radarPos = scanner != null ? scanner.position : __instance.transform.position;
-            Vector3 radarVel = __instance.GetVelocity();
+            Vector3 radarVel = RadarPhysics.GetRadarVelocity(__instance);
 
             // Extract target Unit or Aircraft
             ShipRadarReturn shipReturn = radarReturn as ShipRadarReturn;
@@ -154,11 +154,13 @@ namespace CnoEvil.Patches
             // so a target below the SNR threshold or in the notch costs no path check (the debug telemetry needs both)
             RadarSkinSignal sig = RadarSignalModel.EvaluateRadar(__instance, radarReturn, targetUnit, radarPos, radarVel, dist);
 
+            bool trackValid = RadarSignalModel.IsTrackValid(sig.SnrDb, sig.Doppler.TrackRejectedByNotch);
+
             // Painted but not detected (below the threshold or in the Doppler notch): the inward dip of the EM scan ring
             // of a human player (below the threshold only), and a passive ESM bearing when the receiver hears the radar
             // one way (ADR-42). The vanilla terrain raycast and horizon gate already ran before this prefix.
             bool belowThreshold = sig.SnrDb < CnoEvilConfig.EffectiveMinSNR;
-            if ((belowThreshold || sig.Doppler.TrackRejectedByNotch) && !CnoEvilNet.IsMirrorClient)
+            if (!trackValid && !CnoEvilNet.IsMirrorClient)
             {
                 Aircraft paintedAircraft = targetUnit as Aircraft;
                 PhysRWRReceiver rwr = (paintedAircraft != null) ? PhysRWRReceiver.Get(paintedAircraft) : null;
@@ -184,7 +186,7 @@ namespace CnoEvil.Patches
             ChaffCloud heldDecoy;
             bool decoyHeld = RadarDecoySeduction.Active && RadarDecoySeduction.TryGetCapture(__instance, targetUnit, out heldDecoy);
 
-            if (!debugActive && !decoyHeld && (sig.SnrDb < CnoEvilConfig.EffectiveMinSNR || sig.Doppler.TrackRejectedByNotch))
+            if (RadarSignalModel.StopsBeforePath(debugActive, decoyHeld, trackValid))
             {
                 if (logScan) LogScan(__instance, radarUnit, targetUnit, sig.Doppler.TrackRejectedByNotch ? TelemetryDetection.Notched : TelemetryDetection.BelowThreshold, dist, ref sig);
                 __result = false;
@@ -217,8 +219,7 @@ namespace CnoEvil.Patches
             if (!horizonOccluded && RadarDecoySeduction.Active && GetMissileLink(___guidedMissiles, targetUnit) != MissileLink.None)
             {
                 ChaffCloud decoy;
-                bool targetTracked = sig.SnrDb >= CnoEvilConfig.EffectiveMinSNR && !sig.Doppler.TrackRejectedByNotch;
-                if ((targetTracked || decoyHeld) &&
+                if ((trackValid || decoyHeld) &&
                     RadarDecoySeduction.Evaluate(__instance, targetUnit, radarPos, targetPos, sig.FilteredRcs, out decoy))
                 {
                     decoyCaptured = true;
@@ -233,7 +234,7 @@ namespace CnoEvil.Patches
                 }
             }
 
-            if (!debugActive && !decoyCaptured && (sig.SnrDb < CnoEvilConfig.EffectiveMinSNR || sig.Doppler.TrackRejectedByNotch))
+            if (!debugActive && !decoyCaptured && !trackValid)
             {
                 if (logScan) LogScan(__instance, radarUnit, targetUnit, sig.Doppler.TrackRejectedByNotch ? TelemetryDetection.Notched : TelemetryDetection.BelowThreshold, dist, ref sig);
                 __result = false;
@@ -244,7 +245,7 @@ namespace CnoEvil.Patches
             float snrDb = sig.SnrDb;
             bool snrPass = snrDb >= CnoEvilConfig.EffectiveMinSNR;
 
-            bool detected = snrPass && !sig.Doppler.TrackRejectedByNotch && !horizonOccluded && !decoyCaptured;
+            bool detected = RadarSignalModel.IsDetected(trackValid, horizonOccluded, decoyCaptured);
 
             // Compute physical illumination state (Missile Guidance, Hard Lock, Tracking, Search)
             RadarIlluminationState state = RadarIlluminationState.Search;

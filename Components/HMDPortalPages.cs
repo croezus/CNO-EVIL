@@ -453,7 +453,8 @@ namespace CnoEvil.Components
             if (parentRect == null) return false;
             float h = size * screenH;
             float wPx = Mathf.Min(h * aspect, screenW);
-            Vector2 center = new Vector2(screenW * x, screenH * y);
+            // The default place fits 16:9; on a narrower screen the window would go over the edge
+            Vector2 center = new Vector2(DisplayLogic.KeepOnScreen(screenW * x, wPx, screenW), DisplayLogic.KeepOnScreen(screenH * y, h, screenH));
             Vector2 screenMin = center - new Vector2(wPx, h) * 0.5f;
             Vector2 screenMax = center + new Vector2(wPx, h) * 0.5f;
             Vector2 localMin, localMax;
@@ -496,7 +497,7 @@ namespace CnoEvil.Components
         }
 
         /// <summary>
-        /// The window texture at Supersample times the window pixel size, with mipmaps and trilinear filter, so the
+        /// The window texture at Supersample times the window pixel size (at most the screen size, same shape), with mipmaps and trilinear filter, so the
         /// HUD samples it down smoothly. Made again only when the size changes. False if it cannot be made.
         /// </summary>
         private static bool SizeTexture(Window w, float widthPx, float heightPx)
@@ -505,8 +506,9 @@ namespace CnoEvil.Components
             int maxH = maxW;
             if (Screen.width > 0) maxW = Mathf.Min(maxW, Screen.width);
             if (Screen.height > 0) maxH = Mathf.Min(maxH, Screen.height);
-            int rtW = Mathf.Clamp(Mathf.RoundToInt(widthPx * Supersample), 16, maxW);
-            int rtH = Mathf.Clamp(Mathf.RoundToInt(heightPx * Supersample), 16, maxH);
+            float scale = Supersample * DisplayLogic.FitScale(widthPx * Supersample, heightPx * Supersample, maxW, maxH);
+            int rtW = Mathf.Clamp(Mathf.RoundToInt(widthPx * scale), 16, maxW);
+            int rtH = Mathf.Clamp(Mathf.RoundToInt(heightPx * scale), 16, maxH);
             if (w.Texture != null && w.Texture.width == rtW && w.Texture.height == rtH && w.Texture.IsCreated()) return true;
 
             w.Cam.targetTexture = null;

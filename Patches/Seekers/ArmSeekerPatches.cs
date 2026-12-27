@@ -92,7 +92,7 @@ namespace CnoEvil.Patches
     /// Emitter search of the ARM seeker.
     /// - Activation range (ARMSeekerActivationRange_m > 0): outside it the seeker evaluates and tracks nothing.
     /// - Designated radar (activation range, or ADR-82 hold): TrackCurrentTarget gets the radar designated at launch
-    ///   again when it emits, then the vanilla line-of-sight check runs.
+    ///   again when it emits and the vanilla line-of-sight check is due in the same call (SeekerLogic.MayGiveBack).
     /// - ADR-82 hold: EvaluateRadarSources sees only the designated radar in recentReturns. Vanilla otherwise selects
     ///   any radar that pinged the missile, so an ARM whose radar stopped went to an AI fighter radar nearby.
     ///   An ARM launched without a target keeps the vanilla search.
@@ -110,7 +110,7 @@ namespace CnoEvil.Patches
         }
 
         [HarmonyPrefix]
-        public static bool Prefix(ARMSeeker __instance, MethodBase __originalMethod, ref Radar __result, Missile ___missile, GlobalPosition ___knownPos, ref Radar ___targetedRadar, List<Radar> ___recentReturns, bool __runOriginal)
+        public static bool Prefix(ARMSeeker __instance, MethodBase __originalMethod, ref Radar __result, Missile ___missile, GlobalPosition ___knownPos, ref Radar ___targetedRadar, List<Radar> ___recentReturns, float ___lastLOSCheck, float ___maxTargetAngle, bool __runOriginal)
         {
             // Another mod skipped the original before this prefix: keep its result
             if (!__runOriginal) return false;
@@ -131,32 +131,14 @@ namespace CnoEvil.Patches
                 if (__originalMethod.Name == TrackCurrentTargetName)
                 {
                     if (!hold) designated = ArmActivationGate.GetDesignatedRadar(__instance);
-                    if (___targetedRadar == null && designated != null)
+                    if (___targetedRadar == null && (object)designated != null)
                     {
-                        if (designated.activated)
+                        Radar emitter = FindEmitter(designated);
+                        if (emitter != null && SeekerLogic.MayGiveBack(Time.timeSinceLevelLoad, ___lastLOSCheck,
+                                ARMSeeker_EmitterLoss_Patch.HadLock(__instance), ___missile.rb.linearVelocity,
+                                emitter.transform.position - ___missile.transform.position, ___maxTargetAngle))
                         {
-                            ___targetedRadar = designated;
-                        }
-                        else
-                        {
-                            // Multi-radar ship (e.g. CWNP Atlant/Orlan): if the primary radar is down or silent
-                            // while another radar on the same ship still emits, allow reacquiring it.
-                            Ship ship = designated.GetAttachedUnit() as Ship;
-                            if (ship != null && !ship.disabled)
-                            {
-                                Radar[] shipRadars = ColdWarCompat.GetShipRadars(ship);
-                                if (shipRadars != null)
-                                {
-                                    for (int i = 0; i < shipRadars.Length; i++)
-                                    {
-                                        if (shipRadars[i] != null && shipRadars[i].activated && shipRadars[i].IsOperational())
-                                        {
-                                            ___targetedRadar = shipRadars[i];
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
+                            ___targetedRadar = emitter;
                         }
                     }
                     return true;
@@ -164,7 +146,8 @@ namespace CnoEvil.Patches
 
                 if (hold && ___recentReturns != null)
                 {
-                    Ship designatedShip = (designated != null) ? (designated.GetAttachedUnit() as Ship) : null;
+                    // A C# reference test: a destroyed radar still knows its ship
+                    Ship designatedShip = ((object)designated != null) ? (designated.GetAttachedUnit() as Ship) : null;
                     for (int i = ___recentReturns.Count - 1; i >= 0; i--)
                     {
                         Radar candidate = ___recentReturns[i];
@@ -180,6 +163,25 @@ namespace CnoEvil.Patches
                 PatchErrorLog.Once("ARMSeeker_Search_Patch", ex);
                 return true;
             }
+        }
+
+        /// <summary>
+        /// The designated radar when it emits, else another emitting radar of the same ship (multi-radar ships, e.g. CWNP
+        /// Atlant / Orlan). The designated radar can be a destroyed Unity object: vanilla destroys the Radar component of
+        /// a dead radar, but its attached unit stays readable.
+        /// </summary>
+        private static Radar FindEmitter(Radar designated)
+        {
+            if (designated != null && designated.activated) return designated;
+            Ship ship = designated.GetAttachedUnit() as Ship;
+            if (ship == null || ship.disabled) return null;
+            Radar[] shipRadars = ColdWarCompat.GetShipRadars(ship);
+            if (shipRadars == null) return null;
+            for (int i = 0; i < shipRadars.Length; i++)
+            {
+                if (shipRadars[i] != null && shipRadars[i].activated && shipRadars[i].IsOperational()) return shipRadars[i];
+            }
+            return null;
         }
     }
 
@@ -197,9 +199,17 @@ namespace CnoEvil.Patches
         private sealed class LockState
         {
             public bool Locked;
+            public bool HadLock;
         }
 
         private static readonly ConditionalWeakTable<ARMSeeker, LockState> s_states = new ConditionalWeakTable<ARMSeeker, LockState>();
+
+        /// <summary>The seeker tracked a radar at least once in this flight.</summary>
+        internal static bool HadLock(ARMSeeker seeker)
+        {
+            LockState state;
+            return s_states.TryGetValue(seeker, out state) && state.HadLock;
+        }
 
         [HarmonyPostfix]
         public static void Postfix(ARMSeeker __instance, Radar __result, Missile ___missile, Radar ___targetedRadar, ref GlobalPosition ___knownPos)
@@ -213,6 +223,7 @@ namespace CnoEvil.Patches
                 if (__result != null)
                 {
                     state.Locked = true;
+                    state.HadLock = true;
                     return;
                 }
                 if (!state.Locked) return;
@@ -220,7 +231,10 @@ namespace CnoEvil.Patches
 
                 // A destroyed radar: the missile hit it or the site is dead. Nothing to hide.
                 Radar lost = ___targetedRadar;
-                if (lost == null || !lost.IsOperational()) return;
+                bool destroyed = lost == null || !lost.IsOperational();
+                EvilEvents.SeekerReturn(___missile, destroyed ? SeekerLoss.EmitterDestroyed :
+                    (lost.activated ? SeekerLoss.EmitterBlocked : SeekerLoss.EmitterOff));
+                if (destroyed) return;
 
                 float angleDeg = CnoEvilConfig.ARMSeekerMemoryAngleError_deg.Value;
                 if (angleDeg <= 0.0f) return;

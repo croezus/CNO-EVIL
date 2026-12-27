@@ -108,17 +108,19 @@ namespace CnoEvil.Patches
     /// the jamming is recorded for the shared power supply drain (PowerSupply_FixedUpdate_Patch), and the intensity becomes
     /// jammingIntensity x charge fraction; the ECM of the aircraft is corrected by the difference. Vanilla Update
     /// removes jamIntensityPrev when the jammer stops, so both fields hold the new value. Postfix only: the ImprovedAI mod
-    /// prefixes Fire.
+    /// prefixes Fire and can skip it, then nothing changes here.
     /// </summary>
     [HarmonyPatch(typeof(RadarJammer), "Fire")]
     public static class RadarJammer_Fire_Patch
     {
         [HarmonyPostfix]
         public static void Postfix(RadarJammer __instance, PowerSupply ___powerSupply, float ___powerUsage, float ___jammingIntensity,
-                                   ref float ___jamIntensityCurrent, ref float ___jamIntensityPrev)
+                                   ref float ___jamIntensityCurrent, ref float ___jamIntensityPrev, bool __runOriginal)
         {
             try
             {
+                // Skipped by another mod: the jammer did not fire, and its fields do not describe the ECM of the aircraft (A-052)
+                if (!__runOriginal) return;
                 if (!CnoEvilConfig.IsModActive || !EcmChargeBudget.Enabled) return;
                 if (___powerUsage <= 0.0f) return;
                 Aircraft aircraft = __instance.aircraft;

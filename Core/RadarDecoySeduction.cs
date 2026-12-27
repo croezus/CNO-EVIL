@@ -78,35 +78,10 @@ namespace CnoEvil.Core
             }
 
             if (toward.Range < 1.0f) return false;
-            float rangeGate = CnoEvilConfig.ChaffSeekerRangeGate_m.Value;
-            List<ChaffCloud> clouds = ChaffCloudRegistry.Clouds;
-            float total = 0.0f;
-            float bestRcs = 0.0f;
-            ChaffCloud best = null;
-            for (int i = 0; i < clouds.Count; i++)
-            {
-                ChaffCloud c = clouds[i];
-                if (!c.IsDecoy) continue;
-                Vector3 toDecoy = c.Position - radarPos;
-                float decoyRange = toDecoy.magnitude;
-                if (decoyRange < 1.0f) continue;
-                if (Mathf.Abs(decoyRange - toward.Range) > rangeGate) continue;
-                // A monostatic radar is an active transmitter: its range tracker sees the target echo first
-                if (ChaffSeduction.LeadingEdgeRejects(true, decoyRange, toward.Range)) continue;
-                if (Vector3.Dot(toDecoy / decoyRange, toward.Dir) < toward.CosHalfBeam) continue;
-
-                float rcs = c.EquivalentRcs(decoyRange);
-                total += rcs;
-                if (rcs > bestRcs)
-                {
-                    bestRcs = rcs;
-                    best = c;
-                }
-            }
-            if (best == null || total <= 0.0f) return false;
-
-            float share = total / (total + Mathf.Max(0.0f, targetRcs));
-            if (share < ChaffSeduction.Threshold(radar.GetInstanceID(), best.Id, 0.0f)) return false;
+            ChaffCloud best;
+            float total = CellEcho(null, radarPos, ref toward, out best);
+            if (best == null ||
+                !RadarSeekerLogic.CapturesCell(total, targetRcs, ChaffSeduction.Threshold(radar.GetInstanceID(), best.Id, 0.0f))) return false;
 
             state.Decoy = best;
             state.DecoyId = best.Id;
@@ -118,7 +93,7 @@ namespace CnoEvil.Core
             if (EvilLog.On(LogCat.EW))
             {
                 EvilLog.Write(LogCat.EW, "Decoy captured radar {0} track of {1}: echo {2:F3} m2, target {3:F3} m2, share {4:F2}, range {5:F0} m",
-                    RadarName(radar), target.unitName, total, targetRcs, share, toward.Range);
+                    RadarName(radar), target.unitName, total, targetRcs, total / (total + Mathf.Max(0.0f, targetRcs)), toward.Range);
             }
             return true;
         }
@@ -159,11 +134,12 @@ namespace CnoEvil.Core
         /// </summary>
         public static void RemoveUnit(Unit unit)
         {
-            if (unit == null || s_states.Count == 0) return;
+            // Called from OnDestroy: reference comparison only, the Unity comparison reads a destroyed unit as null
+            if ((object)unit == null || s_states.Count == 0) return;
             s_removeKeys.Clear();
             foreach (KeyValuePair<long, CaptureState> kv in s_states)
             {
-                if (kv.Value.RadarUnit == unit || kv.Value.Target == unit) s_removeKeys.Add(kv.Key);
+                if (ReferenceEquals(kv.Value.RadarUnit, unit) || ReferenceEquals(kv.Value.Target, unit)) s_removeKeys.Add(kv.Key);
             }
             for (int i = 0; i < s_removeKeys.Count; i++) s_states.Remove(s_removeKeys[i]);
             s_removeKeys.Clear();
@@ -191,8 +167,46 @@ namespace CnoEvil.Core
         }
 
         /// <summary>
-        /// The gate stays on the decoy while it transmits and the target echo in the decoy cell is not larger. The decoy
-        /// copies the target Doppler, so only the leading edge and the echo power separate them.
+        /// Equivalent RCS (m2) of all decoys that compete in the target cell of the radar; best = the strongest one.
+        /// held = the decoy that the gate already tracks (null for a free gate): it always counts.
+        /// </summary>
+        private static float CellEcho(ChaffCloud held, Vector3 radarPos, ref Toward toward, out ChaffCloud best)
+        {
+            best = null;
+            float rangeGate = CnoEvilConfig.ChaffSeekerRangeGate_m.Value;
+            List<ChaffCloud> clouds = ChaffCloudRegistry.Clouds;
+            float total = 0.0f;
+            float bestRcs = 0.0f;
+            for (int i = 0; i < clouds.Count; i++)
+            {
+                ChaffCloud c = clouds[i];
+                if (!c.IsDecoy) continue;
+                Vector3 toDecoy = c.Position - radarPos;
+                float decoyRange = toDecoy.magnitude;
+                if (c != held)
+                {
+                    if (decoyRange < 1.0f) continue;
+                    if (Mathf.Abs(decoyRange - toward.Range) > rangeGate) continue;
+                    // A monostatic radar is an active transmitter: its range tracker sees the target echo first
+                    if (ChaffSeduction.LeadingEdgeRejects(true, decoyRange, toward.Range)) continue;
+                    if (Vector3.Dot(toDecoy / decoyRange, toward.Dir) < toward.CosHalfBeam) continue;
+                }
+
+                float rcs = c.EquivalentRcs(decoyRange);
+                total += rcs;
+                if (rcs > bestRcs)
+                {
+                    bestRcs = rcs;
+                    best = c;
+                }
+            }
+            return total;
+        }
+
+        /// <summary>
+        /// The gate stays on the decoy while it transmits and the target echo in the decoy cell is not larger than the
+        /// echo of all decoys there (CellEcho). The decoy copies the target Doppler, so only the leading edge and the echo
+        /// power separate them.
         /// </summary>
         private static bool StillHolds(ChaffCloud decoy, Vector3 radarPos, ref Toward toward, float targetRcs)
         {
@@ -206,7 +220,10 @@ namespace CnoEvil.Core
             bool targetInCell = Vector3.Dot(toDecoy / decoyRange, toward.Dir) >= toward.CosHalfBeam &&
                                 Mathf.Abs(decoyRange - toward.Range) <= CnoEvilConfig.ChaffSeekerRangeGate_m.Value;
             if (!targetInCell) return true;
-            return !ChaffSeduction.LeadingEdgeRejects(true, decoyRange, toward.Range) && targetRcs <= decoyRcs;
+            if (ChaffSeduction.LeadingEdgeRejects(true, decoyRange, toward.Range)) return false;
+            ChaffCloud best;
+            return RadarSeekerLogic.HoldsCell(CellEcho(decoy, radarPos, ref toward, out best), targetRcs,
+                CnoEvilConfig.ChaffCaptureRatioMin.Value);
         }
 
         /// <summary>

@@ -25,11 +25,12 @@ namespace CnoEvil.Patches
             float nowTime = Time.time;
             GlobalPosition targetPosG = target.GlobalPosition();
             MemoryCoastState coast;
-            if (!timers.TryGetValue(missileId, out coast))
+            if (!TryGet(timers, missileId, out coast))
             {
                 coast = MemoryCoastState.Begin(nowTime, targetPosG, targetVel);
-                timers[missileId] = coast;
             }
+            coast.LastEvaluated = nowTime;
+            timers[missileId] = coast;
 
             float coastDuration = CnoEvilConfig.MissileMemoryCoast_s.Value;
             bool enableCoast = CnoEvilConfig.EnableMissileMemoryCoasting.Value;
@@ -52,6 +53,30 @@ namespace CnoEvil.Patches
         }
 
         /// <summary>
+        /// The coast of this missile, running or spent. A coast that was not evaluated for CoastStaleSeconds is none.
+        /// </summary>
+        public static bool TryGet(Dictionary<int, MemoryCoastState> timers, int missileId, out MemoryCoastState coast)
+        {
+            return timers.TryGetValue(missileId, out coast) && !RadarSeekerLogic.IsCoastStale(Time.time, coast.LastEvaluated);
+        }
+
+        public static bool Exists(Dictionary<int, MemoryCoastState> timers, int missileId)
+        {
+            MemoryCoastState coast;
+            return TryGet(timers, missileId, out coast);
+        }
+
+        /// <summary>
+        /// The seeker does not see the target or the cloud next to it (path, seeker angle, illuminator): the coast and the
+        /// capture end. Else an old coast start or cloud stays the datum of a seeker without a return (A-003).
+        /// </summary>
+        public static void EndView(Dictionary<int, MemoryCoastState> timers, int missileId)
+        {
+            timers.Remove(missileId);
+            ChaffSeduction.Release(missileId);
+        }
+
+        /// <summary>
         /// Return strength of a holding coast: above the vanilla minSignal, so the vanilla seeker keeps the lock
         /// (vanilla reads a strength at or below minSignal as no return).
         /// </summary>
@@ -70,7 +95,7 @@ namespace CnoEvil.Patches
             position = default(GlobalPosition);
             velocity = Vector3.zero;
             MemoryCoastState coast;
-            if (!timers.TryGetValue(missileId, out coast) || coast.Spent) return false;
+            if (!TryGet(timers, missileId, out coast) || coast.Spent) return false;
             float t = Time.time - coast.StartTime;
             if (t >= CnoEvilConfig.MissileMemoryCoast_s.Value) return false;
             position = coast.TargetPositionAtStart + coast.TargetVelocityAtStart * t;
@@ -159,6 +184,8 @@ namespace CnoEvil.Patches
 
                 if (target == null || target.disabled || missile == null)
                 {
+                    if (missile != null) SeekerMemoryCoast.EndView(_arhMemoryCoastTimers, missile.GetInstanceID());
+                    EvilEvents.SeekerReturn(missile, SeekerLoss.TargetGone);
                     ___returnStrength = 0.0f;
                     __result = 0.0f;
                     return false;
@@ -174,20 +201,25 @@ namespace CnoEvil.Patches
 
                 // Seeker activation: before lock, the seeker transmits only within terminalRange of the datum
                 // (vanilla DatalinkMode gate; ARHSeeker_Initialize_Patch applies ARHSeekerActivationRange_m).
+                int missileId = missile.GetInstanceID();
                 bool lockEstablished = ___radarLockEstablished;
                 float distToDatum = Vector3.Distance(missilePos, ___knownPos.ToLocalPosition());
 
                 if (!lockEstablished && distToDatum > ___terminalRange)
                 {
+                    EvilEvents.SeekerReturn(missile, SeekerLoss.SeekerOff);
                     ___returnStrength = 0.0f;
                     __result = 0.0f;
                     return false;
                 }
 
-                // 0-1. Seeker line of sight: 4/3 refracted path over the curved Earth, the sea surface, terrain and ships
+                // 0-1. Seeker line of sight: 4/3 refracted path over the curved Earth, the sea surface, terrain and ships.
+                // The radar check uses the same point of a ship (top of the superstructure).
                 bool seekerByCurvature;
-                if (RadarPhysics.IsRadarPathBlocked(missilePos, targetPos, Mathf.Max(5.0f, target.maxRadius * 1.5f), false, out seekerByCurvature))
+                if (RadarPhysics.IsRadarPathBlocked(missilePos, ShipRadarReturn.PathPoint(target), Mathf.Max(5.0f, target.maxRadius * 1.5f), false, out seekerByCurvature))
                 {
+                    SeekerMemoryCoast.EndView(_arhMemoryCoastTimers, missileId);
+                    EvilEvents.SeekerReturn(missile, SeekerLoss.PathBlocked);
                     ___returnStrength = 0.0f;
                     __result = 0.0f;
                     return false;
@@ -195,10 +227,12 @@ namespace CnoEvil.Patches
 
                 // Vanilla rules (ADR-72): a seeker without a return does not reacquire inside minReacquireRange, and the
                 // target must be inside the gimbal limit in every state (search, lock, HOJ, memory coast, chaff capture)
-                int missileId = missile.GetInstanceID();
-                if ((___returnStrength < ___radarParameters.minSignal && dist < ___minReacquireRange) ||
+                bool insideReacquireRange = ___returnStrength < ___radarParameters.minSignal && dist < ___minReacquireRange;
+                if (insideReacquireRange ||
                     Vector3.Angle(missile.transform.forward, targetPos - missilePos) > ___maxTrackingAngle)
                 {
+                    SeekerMemoryCoast.EndView(_arhMemoryCoastTimers, missileId);
+                    EvilEvents.SeekerReturn(missile, insideReacquireRange ? SeekerLoss.ReacquireRange : SeekerLoss.SeekerAngle);
                     ___returnStrength = 0.0f;
                     __result = 0.0f;
                     return false;
@@ -207,30 +241,7 @@ namespace CnoEvil.Patches
                 // 2-4. Aspect RCS & HERM, ECM, Doppler notch (expanded by ECM Doppler smearing / VGPO)
                 float dynamicRcs;
                 float ecmIntensity;
-                DopplerResult doppler = RadarSignalModel.EvaluateArhDoppler(missilePos, missileVel, target, out dynamicRcs, out ecmIntensity);
-
-                if (doppler.TrackRejectedByNotch)
-                {
-                    // Only a seeker that holds a lock coasts: a target already in the notch at activation is not acquired
-                    if (lockEstablished && SeekerMemoryCoast.Holds(_arhMemoryCoastTimers, missileId, target, targetVel, dist,
-                            ecmIntensity, doppler.HasClutterBackground, "ARH"))
-                    {
-                        // Memory coast: the lock stays, ARHSeeker_TerminalMode_Patch sets the dead-reckoned datum
-                        float coastStrength = SeekerMemoryCoast.CoastStrength(___radarParameters.minSignal);
-                        ___returnStrength = coastStrength;
-                        __result = coastStrength;
-                        return false;
-                    }
-
-                    // No return: the vanilla seeker logic (timeWithoutReturn, lockPerseverance) loses or reacquires the target
-                    ___returnStrength = 0.0f;
-                    __result = 0.0f;
-                    return false;
-                }
-                else
-                {
-                    _arhMemoryCoastTimers.Remove(missile.GetInstanceID());
-                }
+                DopplerResult doppler = RadarSignalModel.EvaluateArhDoppler(missilePos, missileVel, RadarHeight.Get(missile), target, out dynamicRcs, out ecmIntensity);
 
                 // 5. Ku-Band active seeker power calculation (calibrated Tier 0)
                 float echoPower;
@@ -240,30 +251,32 @@ namespace CnoEvil.Patches
                 // 6. Home-On-Jam (HOJ) and Tracking Evaluation
                 // HOJ is strictly enabled ONLY when target is flying straight (NOT in notch gate)
                 bool allowHoj = ___homeOnJam || CnoEvilConfig.HOJEnabled.Value;
-                bool isHojHoming = allowHoj && ElectronicWarfare.EvaluateHOJGuidance(
+                bool notched = doppler.TrackRejectedByNotch;
+                bool isHojHoming = allowHoj && !notched && ElectronicWarfare.EvaluateHOJGuidance(
                     ecmIntensity,
                     doppler.IsInsideClutterNotch,
                     dist
                 );
 
-                bool skinReturnValid = snrDb >= CnoEvilConfig.EffectiveMinSNR;
+                bool skinReturnValid = !notched && snrDb >= CnoEvilConfig.EffectiveMinSNR;
 
                 // 7. Chaff or an active decoy in the seeker cell. While homing on jam only a decoy competes (it is an emitter
                 // in the beam); the jam strobe gives the angle, not a chaff cloud.
                 float chaffStrength = 0.0f;
                 Vector3 capturedPos = Vector3.zero;
                 bool capturedDecoy = false;
+                bool wasCaptured = ChaffSeduction.IsCaptured(missileId);
                 if (ChaffSeduction.Active)
                 {
                     ChaffCloud cloud;
                     if (ChaffSeduction.Evaluate(missileId, missilePos, missileVel, targetPos, targetVel, dynamicRcs, ___jamTolerance,
-                            doppler.HasClutterBackground, missilePos, true, isHojHoming, out cloud))
+                            doppler.HasClutterBackground, missilePos, true, isHojHoming, notched, out cloud))
                     {
                         Vector3 cloudPos = cloud.Position;
                         capturedPos = cloudPos;
                         capturedDecoy = cloud.IsDecoy;
                         float cloudDist = Mathf.Max(1.0f, Vector3.Distance(missilePos, cloudPos));
-                        DopplerResult cloudDoppler = doppler;
+                        DopplerResult cloudDoppler = RadarSeekerLogic.CloudDoppler(doppler);
                         float cloudEcho;
                         // The noise of the target jammer does not mask the decoy: its copy is coherent with the seeker waveform
                         // and gets the full processing gain
@@ -274,8 +287,36 @@ namespace CnoEvil.Patches
                     }
                 }
                 bool chaffCaptured = chaffStrength > 0.0f;
+
+                if (notched && !chaffCaptured)
+                {
+                    // Only a seeker with a return of the target coasts: a target already in the notch at activation, or lost
+                    // before it entered the notch, is not acquired there
+                    if (lockEstablished &&
+                        RadarSeekerLogic.MayCoast(SeekerMemoryCoast.Exists(_arhMemoryCoastTimers, missileId), ___returnStrength,
+                            ___radarParameters.minSignal, wasCaptured) &&
+                        SeekerMemoryCoast.Holds(_arhMemoryCoastTimers, missileId, target, targetVel, dist,
+                            ecmIntensity, doppler.HasClutterBackground, "ARH"))
+                    {
+                        // Memory coast: the lock stays, ARHSeeker_TerminalMode_Patch sets the dead-reckoned datum
+                        EvilEvents.SeekerReturn(missile, SeekerLoss.MemoryCoast);
+                        float coastStrength = SeekerMemoryCoast.CoastStrength(___radarParameters.minSignal);
+                        ___returnStrength = coastStrength;
+                        __result = coastStrength;
+                        return false;
+                    }
+
+                    // No return: the vanilla seeker logic (timeWithoutReturn, lockPerseverance) loses or reacquires the target
+                    EvilEvents.SeekerReturn(missile, SeekerLoss.Notch);
+                    ___returnStrength = 0.0f;
+                    __result = 0.0f;
+                    return false;
+                }
+                _arhMemoryCoastTimers.Remove(missileId);
+
                 if (chaffCaptured) isHojHoming = false;
                 bool targetTracked = skinReturnValid || isHojHoming || chaffCaptured;
+                EvilEvents.SeekerReturn(missile, targetTracked ? SeekerLoss.None : SeekerLoss.LowSnr);
 
                 // Transmitting seeker below its threshold: inward dip of the red EM scan line of a human target
                 if (!targetTracked && !CnoEvilNet.IsMirrorClient)
@@ -429,6 +470,8 @@ namespace CnoEvil.Patches
             {
                 if (__instance == null || targetUnit == null || targetUnit.disabled)
                 {
+                    if (___missile != null) SeekerMemoryCoast.EndView(_sarhMemoryCoastTimers, ___missile.GetInstanceID());
+                    EvilEvents.SeekerReturn(___missile, SeekerLoss.TargetGone);
                     __result = 0.0f;
                     return false;
                 }
@@ -439,6 +482,8 @@ namespace CnoEvil.Patches
                 // An illuminator that does not transmit (switched off, RadarEmcon) lights nothing
                 if (illuminator == null || missile == null || !illuminator.IsOperational() || !illuminator.activated)
                 {
+                    if (missile != null) SeekerMemoryCoast.EndView(_sarhMemoryCoastTimers, missile.GetInstanceID());
+                    EvilEvents.SeekerReturn(missile, SeekerLoss.IlluminatorOff);
                     ___trackingStrength = 0.0f;
                     __result = 0.0f;
                     return false;
@@ -448,6 +493,8 @@ namespace CnoEvil.Patches
                 // guidance (SNR-125/HPIR), ADATS optical contact, and director track requirements.
                 if (!ColdWarCompat.CanCwspSeekerGuide(missile, illuminator, targetUnit))
                 {
+                    SeekerMemoryCoast.EndView(_sarhMemoryCoastTimers, missile.GetInstanceID());
+                    EvilEvents.SeekerReturn(missile, SeekerLoss.SamGuidanceRule);
                     ___trackingStrength = 0.0f;
                     __result = 0.0f;
                     return false;
@@ -464,23 +511,16 @@ namespace CnoEvil.Patches
                     return false;
                 }
 
-                bool brokeLock;
                 float strength = Evaluate(__instance, targetUnit, illuminator, missile,
                     ref ___trackingStrength, ref ___timeWithoutTrack, ref ___targetTransform, ref ___isJammed,
-                    ___jamTolerance, ___seekerAngle, ___radarParams.minSignal, out brokeLock);
+                    ___jamTolerance, ___seekerAngle, ___radarParams.minSignal);
                 __result = strength;
-                if (!brokeLock)
-                {
-                    cached.Time = evalNow;
-                    cached.Strength = strength;
-                    cached.Target = targetUnit;
-                    cached.Illuminator = illuminator;
-                    _lastEvaluation[cacheId] = cached;
-                }
-                else
-                {
-                    _lastEvaluation.Remove(cacheId);
-                }
+                // Every result is held, also a loss in the notch: vanilla counts timeWithoutTrack itself (A-100)
+                cached.Time = evalNow;
+                cached.Strength = strength;
+                cached.Target = targetUnit;
+                cached.Illuminator = illuminator;
+                _lastEvaluation[cacheId] = cached;
                 return false;
             }
             catch (Exception ex)
@@ -498,7 +538,7 @@ namespace CnoEvil.Patches
         {
             if (illuminator == null || target == null) return false;
             RadarSkinSignal sig = RadarSignalModel.EvaluateRadar(illuminator, target as IRadarReturn, target, illumPos,
-                illuminator.GetVelocity(), Mathf.Max(1.0f, illumDist));
+                RadarPhysics.GetRadarVelocity(illuminator), Mathf.Max(1.0f, illumDist));
             return sig.StandoffJamPower > 0.0f && sig.SnrDb < CnoEvilConfig.EffectiveMinSNR;
         }
 
@@ -513,7 +553,7 @@ namespace CnoEvil.Patches
             illuminatorSnrDb = float.NegativeInfinity;
             if (illuminator == null || target == null) return false;
             RadarSkinSignal sig = RadarSignalModel.EvaluateRadar(illuminator, target as IRadarReturn, target, illumPos,
-                illuminator.GetVelocity(), Mathf.Max(1.0f, illumDist));
+                RadarPhysics.GetRadarVelocity(illuminator), Mathf.Max(1.0f, illumDist));
             illuminatorSnrDb = sig.SnrDb;
             if (sig.Doppler.TrackRejectedByNotch) return false;
             if (sig.SnrDb >= CnoEvilConfig.EffectiveMinSNR) return true;
@@ -532,11 +572,9 @@ namespace CnoEvil.Patches
             ref bool ___isJammed,
             float jamTolerance,
             float seekerAngle,
-            float vanillaMinSignal,
-            out bool brokeLock)
+            float vanillaMinSignal)
         {
             float __result;
-            brokeLock = false;
 
             Transform illumScan = illuminator.GetScanPoint();
             Vector3 illumPos = (illumScan != null) ? illumScan.position : illuminator.transform.position;
@@ -546,9 +584,10 @@ namespace CnoEvil.Patches
 
             // The seeker looks along the missile axis: the target must be inside the seeker angle in every state (ADR-72).
             // Vanilla has no limit here; a target outside it gives no return and vanilla lockPersistence drops it.
-            if (seekerAngle > 0.0f &&
-                Vector3.Angle(missile.transform.forward, targetPos - seekerPos) > seekerAngle)
+            if (RadarSeekerLogic.IsOutsideAngle(missile.transform.forward, targetPos - seekerPos, seekerAngle))
             {
+                SeekerMemoryCoast.EndView(_sarhMemoryCoastTimers, missileId);
+                EvilEvents.SeekerReturn(missile, SeekerLoss.SeekerAngle);
                 ___trackingStrength = 0.0f;
                 __result = 0.0f;
                 return __result;
@@ -563,10 +602,13 @@ namespace CnoEvil.Patches
             // 0-1. Bistatic line of sight (illuminator -> target and seeker -> target): 4/3 refracted path over the
             // curved Earth, the sea surface, terrain and ships
             float targetClearRadius = Mathf.Max(5.0f, targetUnit.maxRadius * 1.5f);
+            Vector3 pathPoint = ShipRadarReturn.PathPoint(targetUnit);
             bool pathByCurvature;
-            if (RadarPhysics.IsRadarPathBlocked(illumPos, targetPos, targetClearRadius, false, out pathByCurvature) ||
-                RadarPhysics.IsRadarPathBlocked(seekerPos, targetPos, targetClearRadius, false, out pathByCurvature))
+            if (RadarPhysics.IsRadarPathBlocked(illumPos, pathPoint, targetClearRadius, false, out pathByCurvature) ||
+                RadarPhysics.IsRadarPathBlocked(seekerPos, pathPoint, targetClearRadius, false, out pathByCurvature))
             {
+                SeekerMemoryCoast.EndView(_sarhMemoryCoastTimers, missileId);
+                EvilEvents.SeekerReturn(missile, SeekerLoss.PathBlocked);
                 ___trackingStrength = 0.0f;
                 __result = 0.0f;
                 return __result;
@@ -574,7 +616,7 @@ namespace CnoEvil.Patches
 
             // Check look-down clutter notch relative to illuminator
             Vector3 targetVel = targetUnit.rb != null ? targetUnit.rb.linearVelocity : Vector3.zero;
-            Vector3 illumVel = illuminator.GetVelocity();
+            Vector3 illumVel = RadarPhysics.GetRadarVelocity(illuminator);
             float notchThreshold = CnoEvilConfig.EffectiveNotchThreshold;
 
             PhysRadarTarget physTarget = PhysRadarTarget.Get(targetUnit);
@@ -592,8 +634,9 @@ namespace CnoEvil.Patches
                 notchThreshold,
                 isHeliHERM,
                 ecmIntensity,
-                targetUnit != null ? targetUnit.radarAlt : 500.0f,
-                targetUnit is Ship
+                targetUnit != null ? RadarHeight.Get(targetUnit) : 500.0f,
+                targetUnit is Ship,
+                RadarHeight.Get(illuminator.GetAttachedUnit())
             );
 
             // RCS that passes the Doppler filter (HERM helicopter in the notch: rotor flash only)
@@ -602,14 +645,32 @@ namespace CnoEvil.Patches
                 dynamicRcs = DopplerClutterProcessor.FilteredTargetRcs(ref doppler, dynamicRcs, physTarget.GetRotorFlashRCS());
             }
 
-            if (doppler.TrackRejectedByNotch)
+            // An active decoy holds the track gate of the illuminator (RadarDecoySeduction): the illuminator lights the decoy,
+            // not the target. The seeker sees the decoy echo when the decoy is inside its seeker angle.
+            ChaffCloud illumDecoy;
+            bool illuminatorOnDecoy = RadarDecoySeduction.TryGetCapture(illuminator, targetUnit, out illumDecoy);
+            bool seesLitDecoy = illuminatorOnDecoy &&
+                                !RadarSeekerLogic.IsOutsideAngle(missile.transform.forward, illumDecoy.Position - seekerPos, seekerAngle);
+
+            // In the notch the illuminator has no track of the target (ADR-47), so only a decoy that it still lights gives a
+            // return; a seeker on a cloud keeps it for the time of the coast.
+            bool notched = doppler.TrackRejectedByNotch;
+            if (notched && !seesLitDecoy)
             {
-                // Only a seeker that tracks coasts (a running coast, or a return above minSignal before the notch)
-                bool wasTracking = _sarhMemoryCoastTimers.ContainsKey(missileId) || ___trackingStrength >= vanillaMinSignal;
-                if (wasTracking && SeekerMemoryCoast.Holds(_sarhMemoryCoastTimers, missileId, targetUnit, targetVel, seekerDist,
+                // The cloud that held the seeker is gone: the seeker does not know the target state
+                Vector3 cloudPos;
+                Vector3 cloudVel;
+                bool cloudGone = ChaffSeduction.IsCaptured(missileId) && !ChaffSeduction.TryGetDatum(missileId, out cloudPos, out cloudVel);
+                if (cloudGone) _sarhMemoryCoastTimers.Remove(missileId);
+
+                // Only a seeker that tracks coasts (a coast, or a return above minSignal before the notch)
+                if (RadarSeekerLogic.MayCoast(SeekerMemoryCoast.Exists(_sarhMemoryCoastTimers, missileId), ___trackingStrength,
+                        vanillaMinSignal, cloudGone) &&
+                    SeekerMemoryCoast.Holds(_sarhMemoryCoastTimers, missileId, targetUnit, targetVel, seekerDist,
                         ecmIntensity, doppler.HasClutterBackground, "SARH"))
                 {
                     // Memory coast: the lock stays, SARHSeeker_LockedMode_Patch sets the dead-reckoned datum
+                    EvilEvents.SeekerReturn(missile, SeekerLoss.MemoryCoast);
                     float coastStrength = SeekerMemoryCoast.CoastStrength(vanillaMinSignal);
                     ___trackingStrength = coastStrength;
                     __result = coastStrength;
@@ -617,7 +678,8 @@ namespace CnoEvil.Patches
                 }
 
                 // No return: the vanilla seeker logic (timeWithoutTrack) loses or reacquires the target
-                brokeLock = true;
+                EvilEvents.SeekerReturn(missile, SeekerLoss.Notch);
+                ChaffSeduction.Release(missileId);
                 ___trackingStrength = 0.0f;
                 __result = 0.0f;
                 return __result;
@@ -631,8 +693,10 @@ namespace CnoEvil.Patches
             // Below the detection threshold (range, low RCS, self-screening or stand-off jamming) it cannot illuminate
             // (vanilla: a jammed radar drops all its SARH missiles). timeWithoutTrack then defeats the missile.
             float illuminatorSnrDb;
-            if (!IlluminatorHoldsTrack(illuminator, targetUnit, illumPos, illumDist, out illuminatorSnrDb))
+            if (!IlluminatorHoldsTrack(illuminator, targetUnit, illumPos, illumDist, out illuminatorSnrDb) && !(notched && seesLitDecoy))
             {
+                SeekerMemoryCoast.EndView(_sarhMemoryCoastTimers, missileId);
+                EvilEvents.SeekerReturn(missile, SeekerLoss.IlluminatorNoTrack);
                 ___isJammed = true;
                 ___trackingStrength = 0.0f;
                 __result = 0.0f;
@@ -640,15 +704,7 @@ namespace CnoEvil.Patches
             }
             ___isJammed = false;
 
-            // An active decoy holds the track gate of the illuminator (RadarDecoySeduction): the illuminator lights the decoy,
-            // not the target. The seeker sees the decoy echo when the decoy is inside its seeker angle.
-            ChaffCloud illumDecoy;
-            bool illuminatorOnDecoy = RadarDecoySeduction.TryGetCapture(illuminator, targetUnit, out illumDecoy);
-            if (illuminatorOnDecoy &&
-                (seekerAngle <= 0.0f || Vector3.Angle(missile.transform.forward, illumDecoy.Position - seekerPos) <= seekerAngle))
-            {
-                ChaffSeduction.ForceCapture(missileId, illumDecoy);
-            }
+            if (seesLitDecoy) ChaffSeduction.ForceCapture(missileId, illumDecoy);
 
             // Physical Bistatic Radar Range Equation:
             // Pr = (Pt * Gt * Gr_seeker * λ² * σ * Gp) / ((4π)³ * r1² * r2² * Lsys)
@@ -684,8 +740,8 @@ namespace CnoEvil.Patches
             // Surface reflection (multipath) on both legs: illuminator -> target and target -> seeker (ADR-71)
             if (!(targetUnit is Ship))
             {
-                echoPower *= RadarPhysics.MultipathPowerFactor(illumPos, targetPos, targetUnit.radarAlt, specs.WavelengthMeters, specs.AntennaGainLinear) *
-                             RadarPhysics.MultipathPowerFactor(seekerPos, targetPos, targetUnit.radarAlt, specs.WavelengthMeters, seekerGain);
+                echoPower *= RadarPhysics.MultipathPowerFactor(illumPos, targetPos, doppler.TargetHeightAgl, specs.WavelengthMeters, specs.AntennaGainLinear) *
+                             RadarPhysics.MultipathPowerFactor(seekerPos, targetPos, doppler.TargetHeightAgl, specs.WavelengthMeters, seekerGain);
             }
 
             // Seeker thermal noise floor
@@ -708,12 +764,13 @@ namespace CnoEvil.Patches
             // from the seeker (R_g >= r2). The notch comes from the illuminator (approximation); the sidelobe clutter
             // band belongs to the receiver, so it uses the missile speed and the closing speed along the seeker line of sight.
             Vector3 missileVel = (missile.rb != null) ? missile.rb.linearVelocity : Vector3.zero;
+            doppler = RadarSeekerLogic.CloudDoppler(doppler);
             doppler.PlatformSpeed = missileVel.magnitude;
             doppler.RelativeRadialVelocity = -Vector3.Dot(targetVel - missileVel, seekerLos / Mathf.Max(1.0f, seekerDist));
             float seekerHorizDist = Mathf.Sqrt(seekerLos.x * seekerLos.x + seekerLos.z * seekerLos.z);
             float seekerElevationDeg = Mathf.Atan2(seekerLos.y, Mathf.Max(1.0f, seekerHorizDist)) * Mathf.Rad2Deg;
             float seekerGroundRange;
-            float clutterRcs = RadarPhysics.CalculateClutterRcs(r2, seekerElevationDeg, missile.radarAlt, doppler.TargetHeightAgl,
+            float clutterRcs = RadarPhysics.CalculateClutterRcs(r2, seekerElevationDeg, RadarHeight.Get(missile), doppler.TargetHeightAgl,
                 receiverSpecs.AntennaGainLinear, receiverSpecs.BandwidthHz, out seekerGroundRange, doppler.SeaSurfaceTarget);
             float patchRangeRatio = r2 / Mathf.Max(r2, seekerGroundRange);
             float clutterPower = freeSpaceEcho * (clutterRcs / Mathf.Max(0.0001f, dynamicRcs)) * patchRangeRatio * patchRangeRatio *
@@ -724,7 +781,7 @@ namespace CnoEvil.Patches
             // Home-On-Jam (HOJ) check for SARH missile
             // HOJ is strictly enabled ONLY when target is flying straight (NOT in notch gate)
             bool allowHoj = CnoEvilConfig.HOJEnabled.Value;
-            bool isHojHoming = allowHoj && ElectronicWarfare.EvaluateHOJGuidance(
+            bool isHojHoming = allowHoj && !notched && ElectronicWarfare.EvaluateHOJGuidance(
                 ecmIntensity,
                 doppler.IsInsideClutterNotch,
                 r2
@@ -740,7 +797,7 @@ namespace CnoEvil.Patches
             {
                 ChaffCloud cloud;
                 if (ChaffSeduction.Evaluate(missileId, seekerPos, missileVel, targetPos, targetVel, dynamicRcs, jamTolerance,
-                        doppler.HasClutterBackground, illumPos, false, isHojHoming, out cloud))
+                        doppler.HasClutterBackground, illumPos, false, isHojHoming, notched, out cloud))
                 {
                     float cloudRcs = cloud.EquivalentRcs(Vector3.Distance(cloud.Position, illumPos));
                     float cloudEcho = freeSpaceEcho * cloudRcs / Mathf.Max(1e-6f, dynamicRcs);
@@ -753,6 +810,8 @@ namespace CnoEvil.Patches
             bool chaffCaptured = chaffSnrDb >= minSnr;
             if (chaffCaptured) isHojHoming = false;
             bool targetTracked = skinReturnValid || isHojHoming || chaffCaptured;
+            EvilEvents.SeekerReturn(missile, targetTracked ? SeekerLoss.None :
+                (illuminatorOnDecoy ? SeekerLoss.IlluminatorOnDecoy : SeekerLoss.LowSnr));
 
             float strength = 0.0f;
             if (targetTracked)
@@ -978,8 +1037,6 @@ namespace CnoEvil.Patches
             float ___returnStrength,
             float ___homingLockTime,
             float ___homingLockDelay,
-            float ___timeWithoutReturn,
-            float ___lockPerseverance,
             float ___maxTrackingAngle,
             RadarParams ___radarParameters,
             ref GlobalPosition ___knownPos,
@@ -1019,9 +1076,9 @@ namespace CnoEvil.Patches
                     return;
                 }
 
-                // No return: the seeker flies on its own memory while vanilla still holds the target
-                if (___targetUnit == null || ___timeWithoutReturn > ___lockPerseverance ||
-                    !SeekerDispersionHelper.HasSeekerAcquired(___missile)) return;
+                // No return: the seeker flies on its own memory, also from the step where vanilla drops the target
+                // (lockPerseverance over): without a target Seek only extrapolates this datum (ADR-96)
+                if (___targetUnit == null || !SeekerDispersionHelper.HasSeekerAcquired(___missile)) return;
 
                 GlobalPosition memory = __state.KnownPos + ___knownVel * Time.fixedDeltaTime;
                 // Vanilla points the datum straight ahead when it is outside the gimbal limit: keep that
@@ -1101,7 +1158,7 @@ namespace CnoEvil.Patches
             Unit ___targetUnit,
             Missile ___missile,
             float ___seekerAngle,
-            ref Transform ___targetTransform,
+            Transform ___targetTransform,
             ref GlobalPosition ___knownPos,
             ref Vector3 ___knownVel,
             GlobalPosition __state)
@@ -1112,20 +1169,18 @@ namespace CnoEvil.Patches
                 // Vanilla dropped the target (lockPersistence over): nothing to guide to
                 if (___targetTransform == null || ___targetUnit == null) return;
 
+                Transform mTf = ___missile.transform;
                 if (___seekerAngle > 0.0f)
                 {
-                    Transform mTf = ___missile.transform;
-                    float targetAngle = Vector3.Angle(mTf.forward, ___targetUnit.transform.position - mTf.position);
-                    if (targetAngle > ___seekerAngle)
+                    if (RadarSeekerLogic.IsOutsideAngle(mTf.forward, ___targetUnit.transform.position - mTf.position, ___seekerAngle))
                     {
-                        // After the seeker has acquired once, a target outside the gimbal cone means the missile
-                        // overshot (e.g. during jamming): drop the target and fly straight so stopping jamming never
-                        // pulls the missile 180 deg back (Issue #15, ADR-72). VLS vertical launches before first lock
+                        // After the seeker has acquired once, a target outside the gimbal cone usually means that the
+                        // missile overshot: fly straight, so stopping jamming never pulls the missile 180 deg back
+                        // (Issue #15, ADR-72). A target that comes back into the cone before vanilla lockPersistence
+                        // ends is found again; after it vanilla drops the target (ADR-96). VLS vertical launches before first lock
                         // keep midcourse pitch-over guidance during the first 4 seconds.
                         if (SeekerDispersionHelper.HasSeekerAcquired(___missile))
                         {
-                            ___targetTransform = null;
-                            ___missile.SetTarget(null);
                             ___knownPos = (mTf.position + mTf.forward * 5000.0f).ToGlobalPosition();
                             ___knownVel = Vector3.zero;
                             return;

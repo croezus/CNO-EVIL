@@ -69,21 +69,15 @@ namespace CnoEvil.Core
         private static readonly HashSet<int> s_ownEjectors = new HashSet<int>();
 
         /// <summary>
-        /// The chaff station may be selected and fired here. All computers must have the chaff station: the host only when
-        /// every client runs the mod, a client only on a host with the mod (else a station index of chaff would not exist
-        /// on the other side).
+        /// The chaff station may be selected and fired here. All computers must have the chaff station, so every player
+        /// must run the mod (else the station index of chaff would not exist there): CnoEvilNet.ModStationsUsable.
         /// </summary>
         public static bool Usable
         {
             get
             {
                 if (!CnoEvilConfig.ChaffEnabled.Value || !CnoEvilConfig.IsModActive) return false;
-                switch (CnoEvilNet.Role)
-                {
-                    case NetRole.Authority: return !CnoEvilNet.HasClientsWithoutMod;
-                    case NetRole.Mirror: return true;
-                    default: return false;
-                }
+                return CnoEvilNet.ModStationsUsable;
             }
         }
 

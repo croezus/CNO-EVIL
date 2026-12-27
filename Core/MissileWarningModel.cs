@@ -36,7 +36,8 @@ namespace CnoEvil.Core
         public sealed class Warning
         {
             public Missile Missile;
-            public Vector3 Position;
+            public GlobalPosition Position; // Global: the scene origin moves while the warning is held
+            public bool HasPosition;        // Position was known at least once
             public Vector3 Velocity;
             public bool HasKinematics;
             public bool Warned;
@@ -183,7 +184,8 @@ namespace CnoEvil.Core
                 w.HasKinematics = kinematics;
                 if (kinematics)
                 {
-                    w.Position = pos;
+                    w.Position = pos.ToGlobalPosition();
+                    w.HasPosition = true;
                     w.Velocity = vel;
                 }
                 w.OwnSensor = heard || ownSensor;
@@ -262,8 +264,7 @@ namespace CnoEvil.Core
                         case "ARH": return CnoEvilConfig.MissileWarningDatalinkARH.Value;
                         case "SARH": return CnoEvilConfig.MissileWarningDatalinkSARH.Value;
                         case "IR": return CnoEvilConfig.MissileWarningDatalinkIR.Value;
-                        case "ARM": return CnoEvilConfig.MissileWarningDatalinkARM.Value;
-                        default: return true;
+                        default: return !SeekerLogic.IsArmType(p.SeekerType) || CnoEvilConfig.MissileWarningDatalinkARM.Value;
                     }
                 default: return true;
             }
@@ -444,6 +445,19 @@ namespace CnoEvil.Core
             Dictionary<Missile, Warning> warnings = GetWarnings(aircraft);
             Warning w;
             return warnings != null && (object)missile != null && warnings.TryGetValue(missile, out w) && w.Warned;
+        }
+
+        /// <summary>
+        /// The aircraft knows the range of the missile: MAWS, own radar or the faction picture, not the RWR alone (A-088).
+        /// True without a warning state (an aircraft that this computer does not evaluate): vanilla display.
+        /// </summary>
+        public static bool KnowsRange(Aircraft aircraft, Missile missile)
+        {
+            Dictionary<Missile, Warning> warnings = GetWarnings(aircraft);
+            if (warnings == null) return true;
+            Warning w;
+            return (object)missile != null && warnings.TryGetValue(missile, out w) &&
+                   DisplayLogic.ShowsMissileRange(w.HasKinematics, Time.time - w.LastKnown, 2.0f * EvaluateInterval);
         }
 
         /// <summary>

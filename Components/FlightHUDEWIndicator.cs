@@ -228,9 +228,9 @@ namespace CnoEvil.Components
 
         /// <summary>
         /// Physical burn-through range of the threat radar against our own jammer and our RCS toward it
-        /// (same model as the radar / seeker detection code).
+        /// (same model as the radar / seeker detection code, with the RCS that passes the Doppler filter).
         /// </summary>
-        private float EstimateBurnThroughRange(RwrThreatEntry threat, float ecmIntensity, Vector3 knownEmitterPos)
+        private float EstimateBurnThroughRange(RwrThreatEntry threat, float ecmIntensity, Vector3 knownEmitterPos, ref DopplerResult doppler)
         {
             Unit emitter = threat.EmitterUnit;
 
@@ -257,6 +257,8 @@ namespace CnoEvil.Components
 
             PhysRadarTarget ownTarget = PhysRadarTarget.Get(_aircraft);
             float ownRcs = (ownTarget != null) ? ownTarget.GetDynamicRCS(knownEmitterPos) : _aircraft.RCS;
+            // Helicopter in the notch: the radar sees only the rotor flash
+            if (ownTarget != null) ownRcs = DopplerClutterProcessor.FilteredTargetRcs(ref doppler, ownRcs, ownTarget.GetRotorFlashRCS());
 
             JammerSpecs jammer = JammerSpecs.CreateForIntensity(ecmIntensity);
             return ElectronicWarfare.CalculateBurnThroughRange(ownRcs, CnoEvilConfig.EffectiveMinSNR, ref jammer, ref specs, ElectronicWarfare.BurnThroughRatio);
@@ -389,6 +391,7 @@ namespace CnoEvil.Components
                 float dist = rangeKnown ? Vector3.Distance(knownEmitterPos, ownPos) : 0.0f;
 
                 DopplerResult doppler = default(DopplerResult);
+                bool ownHERM = false;
                 if (rangeKnown)
                 {
                     // The notch computer places the emitter along the measured RWR bearing at the known range.
@@ -396,10 +399,12 @@ namespace CnoEvil.Components
                     Vector3 threatPos = ownPos + priorityThreat.LastDirection * dist;
 
                     float ownAlt = _aircraft.radarAlt;
+                    // Only an airborne radar sees a horizon below the horizontal
+                    bool airborne = priorityThreat.EmitterUnit is Aircraft || priorityThreat.EmitterUnit is Missile;
+                    float emitterHeight = airborne ? Mathf.Max(0.0f, threatPos.y - Datum.LocalSeaY) : 0.0f;
                     float notchThreshold = CnoEvilConfig.EffectiveNotchThreshold;
-                    // Own rotor sidebands (HERM) stay outside the notch: the cue must not report a notch that radars do not see
                     PhysRadarTarget ownTarget = PhysRadarTarget.Get(_aircraft);
-                    bool ownHERM = ownTarget != null && ownTarget.IsHelicopterWithHERM();
+                    ownHERM = ownTarget != null && ownTarget.IsHelicopterWithHERM();
                     doppler = DopplerClutterProcessor.ProcessDopplerAndClutter(
                         threatPos,
                         Vector3.zero,
@@ -408,12 +413,16 @@ namespace CnoEvil.Components
                         notchThreshold,
                         ownHERM,
                         ecmIntensity,
-                        ownAlt
+                        ownAlt,
+                        false,
+                        emitterHeight
                     );
-                    if (ownHERM) doppler.IsInsideClutterNotch = false;
                 }
 
-                bool isBurnThrough = ecmActive && rangeKnown && dist <= EstimateBurnThroughRange(priorityThreat, ecmIntensity, knownEmitterPos);
+                bool isBurnThrough = ecmActive && rangeKnown && dist <= EstimateBurnThroughRange(priorityThreat, ecmIntensity, knownEmitterPos, ref doppler);
+
+                // Own rotor sidebands (HERM) stay outside the notch: the cue must not report a notch that radars do not see
+                if (ownHERM) doppler.IsInsideClutterNotch = false;
 
                 if (isBurnThrough && priorityThreat.State == RwrThreatState.MissileGuidance)
                 {

@@ -24,7 +24,6 @@ namespace CnoEvil.Core
         private const int MaxThreats = 32;
         private const int MaxDatalinkThreats = 20;
         private const int MaxBelowThreshold = 8;   // Worst case of all three blocks stays below MaxPacketBytes
-        private const byte FlagSeeker = 1;
         private const byte FlagMissile = 1;
 
         private static readonly NetChannel s_channel = new NetChannel(NetKind.Feed, OnFeed);
@@ -86,7 +85,7 @@ namespace CnoEvil.Core
                 CnoEvilNet.WriteGlobal(w, d.EstimatedPosition);
                 CnoEvilNet.WriteVelocity(w, d.EstimatedVelocity);
                 w.WriteByte(d.IsMissile ? FlagMissile : (byte)0);
-                WriteShortAge(w, now - d.LastPingTime);
+                NetLogic.WriteShortAge(w, now - d.LastPingTime);
             }
 
             // Below-threshold illuminations (EM scan ring dips); the signal byte is the dip depth
@@ -114,43 +113,15 @@ namespace CnoEvil.Core
             {
                 RwrThreatEntry e = pings[i];
                 CnoEvilNet.WriteUnit(w, e.EmitterUnit);
-                w.WriteByte((byte)e.State);
-                w.WriteByte((byte)Mathf.RoundToInt(Mathf.Clamp01(e.SignalStrength01) * 255.0f));
-                w.WriteByte(e.IsActiveSeeker ? FlagSeeker : (byte)0);
-                WriteDirection(w, e.LastDirection);
-                WriteShortAge(w, now - e.LastPingTime);
+                FeedPing ping;
+                ping.State = e.State;
+                ping.Signal01 = e.SignalStrength01;
+                ping.IsSeeker = e.IsActiveSeeker;
+                ping.GuidanceFresh = RwrStateLogic.IsGuidanceFresh(e, now - RepeatWindowSeconds);
+                ping.Direction = e.LastDirection;
+                ping.Age = now - e.LastPingTime;
+                NetLogic.WritePing(w, ping);
             }
-        }
-
-        // World direction: yaw 0..360 deg as ushort, pitch -90..90 deg as sbyte
-        private static void WriteDirection(NetworkWriter w, Vector3 dir)
-        {
-            if (dir.sqrMagnitude < 1e-6f) dir = Vector3.forward;
-            dir.Normalize();
-            float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-            if (yaw < 0.0f) yaw += 360.0f;
-            float pitch = Mathf.Asin(Mathf.Clamp(dir.y, -1.0f, 1.0f)) * Mathf.Rad2Deg;
-            w.WriteUInt16((ushort)(Mathf.RoundToInt(yaw / 360.0f * 65536.0f) & 0xFFFF));
-            w.WriteByte((byte)(sbyte)Mathf.Clamp(Mathf.RoundToInt(pitch * 127.0f / 90.0f), -127, 127));
-        }
-
-        private static Vector3 ReadDirection(NetworkReader r)
-        {
-            float yaw = r.ReadUInt16() / 65536.0f * 360.0f * Mathf.Deg2Rad;
-            float pitch = (sbyte)r.ReadByte() * 90.0f / 127.0f * Mathf.Deg2Rad;
-            float c = Mathf.Cos(pitch);
-            return new Vector3(Mathf.Sin(yaw) * c, Mathf.Sin(pitch), Mathf.Cos(yaw) * c);
-        }
-
-        // Age in 20 ms steps (max 5.1 s)
-        private static void WriteShortAge(NetworkWriter w, float age)
-        {
-            w.WriteByte((byte)Mathf.Clamp(Mathf.RoundToInt(age * 50.0f), 0, 255));
-        }
-
-        private static float ReadShortAge(NetworkReader r)
-        {
-            return r.ReadByte() * 0.02f;
         }
 
         // ---------------------------------------------------------------- client
@@ -189,7 +160,7 @@ namespace CnoEvil.Core
                 GlobalPosition pos = CnoEvilNet.ReadGlobal(r);
                 Vector3 vel = CnoEvilNet.ReadVelocity(r);
                 bool isMissile = (r.ReadByte() & FlagMissile) != 0;
-                float pingTime = now - ReadShortAge(r);
+                float pingTime = now - NetLogic.ReadShortAge(r);
                 if (threat == null || threat.disabled || !modActive) continue;
                 rwr.ApplyRemoteDatalinkThreat(source, threat, pos.ToLocalPosition(), vel, isMissile, pingTime);
             }
@@ -204,17 +175,14 @@ namespace CnoEvil.Core
             for (int i = 0; i < count; i++)
             {
                 Unit emitter = CnoEvilNet.ReadUnit(r);
-                RwrThreatState state = (RwrThreatState)Mathf.Min(r.ReadByte(), (int)RwrThreatState.MissileGuidance);
-                float signal = r.ReadByte() / 255.0f;
-                bool seeker = (r.ReadByte() & FlagSeeker) != 0;
-                Vector3 dir = ReadDirection(r);
-                float pingTime = now - ReadShortAge(r);
+                FeedPing ping = NetLogic.ReadPing(r);
+                float pingTime = now - ping.Age;
                 if (emitter == null || emitter.disabled || !modActive) continue;
                 if (belowThreshold)
                 {
-                    rwr.ApplyRemoteBelowThreshold(emitter, state, signal, seeker, dir, pingTime);
+                    rwr.ApplyRemoteBelowThreshold(emitter, ping.State, ping.Signal01, ping.IsSeeker, ping.Direction, pingTime);
                 }
-                else if (rwr.ApplyRemoteThreat(emitter, state, signal, seeker, dir, pingTime))
+                else if (rwr.ApplyRemoteThreat(emitter, ping.State, ping.GuidanceFresh, ping.Signal01, ping.IsSeeker, ping.Direction, pingTime))
                 {
                     SeekerDispersionHelper.OnRemotePing(aircraft, emitter);
                 }

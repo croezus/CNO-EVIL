@@ -114,8 +114,8 @@ namespace CnoEvil.Config
             MinMemoryDriftSpeed_mps = Bind(c, SectionTracking, "MinMemoryDriftSpeed_mps", 5.0f,
                 "Drift speed (m/s) assumed for a lost moving contact that was slower than this. A contact that was stationary " +
                 "(slower than 1 m/s, a SAM site that can relocate) gets half of this value. Sets the position error of the faction " +
-                "estimate of a contact in memory (AI launch check, HUD cues, map aim points, stand-off jamming). The error is not " +
-                "more than the forget displacement. Buildings do not drift.");
+                "estimate of a contact in memory (AI launch check, HUD cues, map aim points, stand-off jamming). The memory time " +
+                "of the contact limits the error. Buildings do not drift.");
         }
 
         private static void BindTrackQuality(ConfigFile c)

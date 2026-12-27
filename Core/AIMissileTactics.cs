@@ -102,7 +102,7 @@ namespace CnoEvil.Core
                     continue;
                 }
                 if (m.owner != aircraft || SeekerDispersionHelper.GetTargetForMissile(m) != target) continue;
-                if (m.GetSeekerType() == "SARH" || !SeekerDispersionHelper.IsSeekerTerminalLocked(m)) return true;
+                if (m.GetSeekerType() == "SARH" || !SeekerDispersionHelper.HasSeekerGoneActive(m)) return true;
             }
             return false;
         }

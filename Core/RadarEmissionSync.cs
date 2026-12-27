@@ -7,10 +7,10 @@ using CnoEvil.Config;
 namespace CnoEvil.Core
 {
     /// <summary>
-    /// Sends the mirror clients the ground and ship radars that RadarEmcon holds off (NetKind.RadarEmission, reliable).
+    /// Sends the mirror clients the ground and ship units whose main radar (Unit.radar) RadarEmcon holds off (NetKind.RadarEmission, reliable).
     /// Vanilla has no sync of TargetDetector.activated for these units (aircraft use the vanilla RpcToggleRadar).
     /// Every packet has the full list: at once after a change, and every SendIntervalSeconds for a late join.
-    /// The client switches off the listed radars and switches on again only the radars that it switched off.
+    /// The client switches off the main radar of the listed units and switches on again only the radars that it switched off.
     /// </summary>
     public static class RadarEmissionSync
     {
@@ -18,7 +18,7 @@ namespace CnoEvil.Core
         private const int MaxUnits = 200;
 
         private static readonly NetChannel s_channel = new NetChannel(NetKind.RadarEmission, OnRadarEmission);
-        private static readonly Dictionary<Unit, List<Radar>> s_clientSilenced = new Dictionary<Unit, List<Radar>>();
+        private static readonly Dictionary<Unit, Radar> s_clientSilenced = new Dictionary<Unit, Radar>();
         private static readonly HashSet<Unit> s_received = new HashSet<Unit>();
         private static readonly List<Unit> s_restore = new List<Unit>();
 
@@ -86,76 +86,39 @@ namespace CnoEvil.Core
             }
             if (!CnoEvilNet.IsMirrorClient) return;
 
-            // Switch on the radars that the host no longer holds off
+            // Switch on the radars that the host no longer holds off, or that are no longer the main radar of the unit
             s_restore.Clear();
-            foreach (Unit u in s_clientSilenced.Keys)
+            foreach (KeyValuePair<Unit, Radar> kv in s_clientSilenced)
             {
-                if (!s_received.Contains(u)) s_restore.Add(u);
+                if (kv.Key == null || !s_received.Contains(kv.Key) || kv.Key.radar != kv.Value) s_restore.Add(kv.Key);
             }
             for (int i = 0; i < s_restore.Count; i++)
             {
-                Unit u = s_restore[i];
-                List<Radar> radars;
-                if (s_clientSilenced.TryGetValue(u, out radars))
-                {
-                    RestoreRadarList(radars);
-                    s_clientSilenced.Remove(u);
-                }
+                Restore(s_clientSilenced[s_restore[i]]);
+                s_clientSilenced.Remove(s_restore[i]);
             }
             s_restore.Clear();
 
             foreach (Unit u in s_received)
             {
-                if (u == null || s_clientSilenced.ContainsKey(u)) continue;
-                List<Radar> silenced = SilenceUnitRadars(u);
-                if (silenced != null && silenced.Count > 0) s_clientSilenced[u] = silenced;
+                if (s_clientSilenced.ContainsKey(u)) continue;
+                Radar radar = u.radar as Radar;
+                if (radar == null || !radar.activated) continue;
+                radar.activated = false;
+                if (radar.detectedTargets != null) radar.detectedTargets.Clear();
+                s_clientSilenced[u] = radar;
             }
             s_received.Clear();
         }
 
-        private static List<Radar> SilenceUnitRadars(Unit u)
+        private static void Restore(Radar radar)
         {
-            Ship ship = u as Ship;
-            if (ship != null)
-            {
-                Radar[] all = ColdWarCompat.GetShipRadars(ship);
-                if (all != null && all.Length > 0)
-                {
-                    List<Radar> list = null;
-                    for (int i = 0; i < all.Length; i++)
-                    {
-                        Radar r = all[i];
-                        if (r == null || !r.activated) continue;
-                        r.activated = false;
-                        if (r.detectedTargets != null) r.detectedTargets.Clear();
-                        if (list == null) list = new List<Radar>(all.Length);
-                        list.Add(r);
-                    }
-                    return list;
-                }
-            }
-            Radar primary = u.radar as Radar;
-            if (primary == null || !primary.activated) return null;
-            primary.activated = false;
-            if (primary.detectedTargets != null) primary.detectedTargets.Clear();
-            return new List<Radar>(1) { primary };
-        }
-
-        private static void RestoreRadarList(List<Radar> radars)
-        {
-            if (radars == null) return;
-            for (int i = 0; i < radars.Count; i++)
-            {
-                if (radars[i] != null) radars[i].activated = true;
-            }
+            if (radar != null) radar.activated = true;
         }
 
         private static void RestoreClient()
         {
-            foreach (List<Radar> radars in s_clientSilenced.Values)
-            {
-                RestoreRadarList(radars);
-            }
+            foreach (Radar radar in s_clientSilenced.Values) Restore(radar);
             s_clientSilenced.Clear();
         }
 

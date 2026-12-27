@@ -36,7 +36,7 @@ namespace CnoEvil.Components
         public const float PageInset = 2f;
         private const float TickInterval = 0.1f;
         // A slot with fewer texels of a 1024 px wide texture per page unit gets a larger screen texture (ApplyRenderScale)
-        private const float SmallSlotDensity = 0.6f;
+        public const float SmallSlotDensity = 0.6f;
         // Width limit of that larger texture (4096 x 2048: about 45 MB with mipmaps)
         private const float MaxBoostedWidth = 4096f;
         // Texture size the layout table values are written in; the table stores fractions of the texture
@@ -845,12 +845,9 @@ namespace CnoEvil.Components
             }
             // Unity 6 URP RenderGraph (Vulkan): a RenderTexture wider or taller than the screen expands the global
             // RTHandles.maxWidth / maxHeight high-water mark, causing VolumetricCloudFeature scale-relative RTHandles
-            // to mismatch the main camera RenderPass attachment dimensions. Clamp to the screen size.
-            if (Screen.width > 0 && Screen.height > 0)
-            {
-                float screenLimit = Mathf.Min((float)Screen.width / _renderTexture.width, (float)Screen.height / _renderTexture.height);
-                if (screenLimit < factor) factor = Mathf.Max(1f, screenLimit);
-            }
+            // to mismatch the main camera RenderPass attachment dimensions. Fit into the screen size, also below the own
+            // size of the texture (Su-30: 2048 x 1024 on a 1920 px wide screen).
+            factor *= DisplayLogic.FitScale(_renderTexture.width * factor, _renderTexture.height * factor, Screen.width, Screen.height);
             if (target > scale && CnoEvilPlugin.Log != null)
             {
                 CnoEvilPlugin.Log.LogInfo(string.Format("TacScreenPortalMFD: {0} smallest slot density {1:F2}: texture {2} x {3}.", PrefabName(), density,
@@ -860,8 +857,6 @@ namespace CnoEvil.Components
             RenderTextureDescriptor desc = _renderTexture.descriptor;
             desc.width = Mathf.FloorToInt(_renderTexture.width * factor);
             desc.height = Mathf.FloorToInt(_renderTexture.height * factor);
-            if (Screen.width > 0 && desc.width > Screen.width) desc.width = Screen.width;
-            if (Screen.height > 0 && desc.height > Screen.height) desc.height = Screen.height;
             desc.useMipMap = true;
             desc.autoGenerateMips = true;
             // A multisampled texture cannot have mipmaps
@@ -957,7 +952,7 @@ namespace CnoEvil.Components
 
         /// <summary>
         /// Smallest slot scale of the layout entry of this TacScreen, in texels of a 1024 px wide texture per page
-        /// unit (the same formulas as Build). No entry: 1.
+        /// unit (the same formulas as Build). No entry: 1, because ResolveMainRect takes no frame below SmallSlotDensity.
         /// </summary>
         private float SmallestSlotDensity()
         {
@@ -977,8 +972,7 @@ namespace CnoEvil.Components
             else
             {
                 Rect main = ToCanvas(layout.Main);
-                smallest = main.height / ContentHeight;
-                if (main.width / smallest < MinContentWidth) smallest = Mathf.Min(main.width / MinContentWidth, smallest);
+                smallest = DisplayLogic.PagePairScale(main.width, main.height, ContentHeight, MinContentWidth);
             }
             return smallest * TableWidth / _canvasSize.x;
         }
@@ -1532,11 +1526,14 @@ namespace CnoEvil.Components
         /// Slot on the physical screen that shows the vanilla target camera (F-16M, F-22E: the centre screen): the
         /// panel that holds targetCamDisplay, its center in a screen rect. The panel is the highest node from the
         /// canvas down to the camera display that is not larger than 1.5 screens: a full canvas container (RAH-72
-        /// Image) is not a panel. Two halves, or no screen holds it: the right slot.
+        /// Image) is not a panel. Two halves, or no screen holds it: the right slot. On a cockpit with its own glass the
+        /// slots are not places of the vanilla panels, so the place of the panel says nothing (A-096): the A-55B shows
+        /// the camera on its centre face, the FS-20 E family gets the right slot.
         /// </summary>
         private Slot FindAutoEotsSlot()
         {
             Slot right = SlotOf(SlotRole.Right);
+            if (_glassLayout != null) return _glassLayout == PortalGlassCompat.EvictorLayout ? SlotOf(SlotRole.Center) : right;
             if (_split == null || _targetCamDisplay == null || !_targetCamDisplay.transform.IsChildOf(_canvas.transform)) return right;
             List<RectTransform> chain = new List<RectTransform>();
             for (Transform t = _targetCamDisplay.transform; t != null && t != _canvas.transform; t = t.parent)
@@ -1612,8 +1609,8 @@ namespace CnoEvil.Components
         }
 
         /// <summary>
-        /// Main screen rect as a fraction of the canvas: the table entry of the prefab, else the active 'border' frame,
-        /// else the whole canvas. Sets _split from the table entry.
+        /// Main screen rect as a fraction of the canvas: the table entry of the prefab, else the active 'border' frame
+        /// that is large enough for two pages, else the whole canvas. Sets _split from the table entry.
         /// </summary>
         private Rect ResolveMainRect()
         {
@@ -1641,7 +1638,9 @@ namespace CnoEvil.Components
                     if (child == null || !child.gameObject.activeSelf) continue;
                     if (!string.Equals(child.name, "border", StringComparison.OrdinalIgnoreCase)) continue;
                     Rect border = CanvasPixelRect(child, _canvasSize);
-                    if (border.width < 100f || border.height < 100f) continue;
+                    // Too small for two readable pages: a decoration, not the frame of the main screen (A-097)
+                    float density = DisplayLogic.PagePairScale(border.width, border.height, ContentHeight, MinContentWidth) * TableWidth / _canvasSize.x;
+                    if (density < SmallSlotDensity) continue;
                     rect = Rect.MinMaxRect(Mathf.Max(0f, border.xMin / _canvasSize.x), Mathf.Max(0f, border.yMin / _canvasSize.y),
                         Mathf.Min(1f, border.xMax / _canvasSize.x), Mathf.Min(1f, border.yMax / _canvasSize.y));
                     source = "border";

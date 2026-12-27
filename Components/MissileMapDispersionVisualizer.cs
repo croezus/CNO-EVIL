@@ -127,12 +127,12 @@ namespace CnoEvil.Components
                     Vector3 targetLocalPos = Vector3.zero;
                     bool hasTarget = false;
                     bool targetAlive = (target != null && !target.disabled);
+                    GlobalPosition estimate = default(GlobalPosition);
                     if (targetAlive)
                     {
                         FactionHQ hq = SeekerDispersionHelper.GetMissileFaction(missile);
                         Dictionary<Unit, TriangulationTrack> tracks = RWRTriangulationProcessor.GetTrackDictionary(hq);
                         TriangulationTrack track;
-                        GlobalPosition estimate;
                         float estimateError;
                         if (tracks != null && tracks.TryGetValue(target, out track) &&
                             RWRTriangulationProcessor.TryGetFactionEstimate(track, target, out estimate, out estimateError))
@@ -144,7 +144,7 @@ namespace CnoEvil.Components
                     }
 
                     Vector3 aimWorld;
-                    if (!SeekerDispersionHelper.TryGetGuidanceAimPoint(missile, targetAlive ? target : null, out aimWorld))
+                    if (!SeekerDispersionHelper.TryGetGuidanceAimPoint(missile, hasTarget, estimate, out aimWorld))
                     {
                         continue;
                     }

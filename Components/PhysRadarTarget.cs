@@ -34,6 +34,7 @@ namespace CnoEvil.Components
 
         private float _lastStoreCheckTime = 0.0f;
         private float _cachedStoresPenalty = 0.0f;
+        private RotorShaft[] _rotorShafts;
 
         public float CachedStoresPenalty
         {
@@ -65,6 +66,7 @@ namespace CnoEvil.Components
                 baseRcs = (AttachedUnit.definition != null && AttachedUnit.definition.radarSize > 0.0f)
                     ? AttachedUnit.definition.radarSize
                     : AttachedUnit.RCS;
+                if (AttachedMissile != null) baseRcs = MunitionRCSDatabase.GetInFlightRCS(AttachedMissile, baseRcs);
                 baseRcs = Mathf.Max(0.0002f, baseRcs);
             }
 
@@ -76,12 +78,14 @@ namespace CnoEvil.Components
             {
                 // Swashplate rotor heads exist only on helicopters (SAH-46 Chicane, UH-90 Ibis)
                 bool isHeli = GetComponentInChildren<SwashRotor>(true) != null;
+                _rotorShafts = isHeli ? GetComponentsInChildren<RotorShaft>(true) : null;
 
                 if (isHeli)
                 {
                     Profile = AspectRCSProfile.CreateHelicopter(baseRcs);
                 }
-                else if (IsLargeAirframe(AttachedUnit.definition))
+                else if (AttachedUnit.definition != null &&
+                         AspectRCSProfile.IsLargeAirframe(AttachedUnit.definition.length, AttachedUnit.definition.width))
                 {
                     // Large airframe (VL-49 Tarantula); stealth flying wings (SFB-81, AB-4) get the stealth multipliers by blend
                     Profile = AspectRCSProfile.CreateLargeAircraft(baseRcs);
@@ -95,15 +99,6 @@ namespace CnoEvil.Components
             {
                 InitializeSurfaceProfile(baseRcs);
             }
-        }
-
-        // Game airframe sizes: fighters 13-19 m long / 9-19 m span; VL-49 28.5 x 22.7 m
-        private const float LargeAirframeLengthMeters = 24.0f;
-        private const float LargeAirframeSpanMeters = 22.0f;
-
-        private static bool IsLargeAirframe(UnitDefinition def)
-        {
-            return def != null && (def.length >= LargeAirframeLengthMeters || def.width >= LargeAirframeSpanMeters);
         }
 
         /// <summary>
@@ -125,9 +120,7 @@ namespace CnoEvil.Components
             }
             else
             {
-                // Keep the mean of the bow and broadside returns at the game radarSize
-                float bowRatio = (length > 0.1f && width > 0.1f) ? Mathf.Max(0.2f, width / length) : 0.5f;
-                broadside = baseRcs * 2.0f / (1.0f + bowRatio);
+                broadside = AspectRCSProfile.BroadsideFromMean(baseRcs, length, width);
             }
 
             Profile = AspectRCSProfile.CreateSurface(Mathf.Max(0.0002f, broadside), length, width, height);
@@ -138,12 +131,19 @@ namespace CnoEvil.Components
             float rcs = AspectRCS.CalculateAspectRCS(transform, radarPosition, ref Profile);
 
             // Rotor blade flash (HERM) adds to the hull return of helicopters
-            if (IsHelicopterWithHERM())
-            {
-                rcs += AspectRCS.GetHelicopterRotorFlash(ref Profile);
-            }
+            return rcs + GetRotorFlashRCS() + GetStoresRCS();
+        }
 
-            return rcs + GetStoresRCS();
+        /// <summary>
+        /// RCS (m²) of the target toward a launcher, for the AI launch rules: the same model as radars and seekers.
+        /// The vanilla Unit.RCS has no aspect and is 1 m² for every ship. 0 without a target.
+        /// </summary>
+        public static float RcsToward(Unit target, Unit launcher)
+        {
+            if (target == null) return 0.0f;
+            PhysRadarTarget physTarget = Get(target);
+            if (physTarget == null || launcher == null) return target.RCS;
+            return physTarget.GetDynamicRCS(launcher.transform.position);
         }
 
         /// <summary>
@@ -170,16 +170,26 @@ namespace CnoEvil.Components
         /// </summary>
         public float GetRotorFlashRCS()
         {
-            return IsHelicopterWithHERM() ? AspectRCS.GetHelicopterRotorFlash(ref Profile) : 0.0f;
+            if (!Profile.IsHelicopter || !CnoEvilConfig.HelicopterRotorModulationEnabled.Value) return 0.0f;
+            return AspectRCS.GetHelicopterRotorFlash(ref Profile, GetRotorSpeedRatio());
         }
 
+        /// <summary>Speed of the fastest rotor over its nominal speed. 1 for a helicopter of a mod without a RotorShaft.</summary>
+        private float GetRotorSpeedRatio()
+        {
+            if (_rotorShafts == null || _rotorShafts.Length == 0) return 1.0f;
+            float ratio = 0.0f;
+            for (int i = 0; i < _rotorShafts.Length; i++)
+            {
+                if (_rotorShafts[i] != null) ratio = Mathf.Max(ratio, _rotorShafts[i].GetRPMRatio());
+            }
+            return ratio;
+        }
+
+        /// <summary>The rotor turns fast enough that its sidebands are outside the notch.</summary>
         public bool IsHelicopterWithHERM()
         {
-            if (!CnoEvilConfig.HelicopterRotorModulationEnabled.Value)
-            {
-                return false;
-            }
-            return Profile.IsHelicopter;
+            return GetRotorFlashRCS() > 0.0f;
         }
     }
 }

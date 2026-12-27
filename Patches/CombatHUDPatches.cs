@@ -20,6 +20,43 @@ namespace CnoEvil.Patches
     }
 
     /// <summary>
+    /// Text of the selected target for the 2D and the 3D HUD. Both write it in each frame, so the string is held for
+    /// DisplayLogic.TextHoldSeconds (A-102).
+    /// </summary>
+    internal static class TargetInfoText
+    {
+        private static Unit s_unit;
+        private static IdentTier s_tier;
+        private static float s_builtAt;
+        private static string s_text = string.Empty;
+
+        public static string Get(Unit unit, IdentTier tier, TriangulationTrack track, float distance)
+        {
+            float now = Time.unscaledTime;
+            if (!DisplayLogic.IsTextDue((object)unit == (object)s_unit, tier == s_tier, now - s_builtAt)) return s_text;
+
+            string pilot = string.Empty;
+            Aircraft aircraft = unit as Aircraft;
+            if (tier == IdentTier.High && aircraft != null && aircraft.pilots[0] != null && aircraft.Player != null)
+            {
+                pilot = aircraft.Player.GetDisplayName(PlayerNameContext.Other) + "\n";
+            }
+            // Vanilla "\n\n\n" keeps the label above the marker icon and the range below it
+            s_text = pilot + MapTargetInfo.Label(unit, tier, track) + "\n\n\n" + TargetIdentification.FormatRange(distance, tier);
+            s_unit = unit;
+            s_tier = tier;
+            s_builtAt = now;
+            return s_text;
+        }
+
+        public static void ClearAll()
+        {
+            s_unit = null;
+            s_text = string.Empty;
+        }
+    }
+
+    /// <summary>
     /// HUD / HMD unit markers stay vanilla (position, outdated state, selection and locking). Two changes:
     /// - The marker of a hostile tracked threat that fails UnitMapIcon_UpdateIcon_Patch.IsHmdVisible (no recent
     ///   radar / visual contact, not located, Q below HMDMarkerQualityThreshold) is hidden the vanilla way
@@ -127,14 +164,7 @@ namespace CnoEvil.Patches
                 if (!hq.TryGetKnownPosition(unit, out knownPos)) return;
                 float dist = FastMath.Distance(knownPos, __instance.aircraft.GlobalPosition());
 
-                string text = string.Empty;
-                Aircraft aircraft = unit as Aircraft;
-                if (tier == IdentTier.High && aircraft != null && aircraft.pilots[0] != null && aircraft.Player != null)
-                {
-                    text = aircraft.Player.GetDisplayName(PlayerNameContext.Other) + "\n";
-                }
-                // Vanilla "\n\n\n" keeps the label above the marker icon and the range below it
-                ___targetInfo.text = text + MapTargetInfo.Label(unit, tier, track) + "\n\n\n" + TargetIdentification.FormatRange(dist, tier);
+                ___targetInfo.text = TargetInfoText.Get(unit, tier, track, dist);
             }
             catch (Exception ex)
             {
@@ -222,13 +252,7 @@ namespace CnoEvil.Patches
                 if (!hq.TryGetKnownPosition(unit, out knownPos)) return;
                 float dist = FastMath.Distance(knownPos, ___currentAircraft.GlobalPosition());
 
-                string text = string.Empty;
-                Aircraft aircraft = unit as Aircraft;
-                if (tier == IdentTier.High && aircraft != null && aircraft.pilots[0] != null && aircraft.Player != null)
-                {
-                    text = aircraft.Player.GetDisplayName(PlayerNameContext.Other) + "\n";
-                }
-                ___targetInfo.text = text + MapTargetInfo.Label(unit, tier, track) + "\n\n\n" + TargetIdentification.FormatRange(dist, tier);
+                ___targetInfo.text = TargetInfoText.Get(unit, tier, track, dist);
             }
             catch (Exception ex)
             {
