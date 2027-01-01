@@ -4,27 +4,66 @@ In vanilla, everyone sees everything. With CNO-EVIL, your faction knows only wha
 
 Version 1.2.0. BepInEx GUID: `com.cnoevil.nuclearoption.overhaul`.
 
-Full guide to every mechanic: [CNO-EVIL Pilot Manual (PDF)](Guide/CNO-EVIL-Pilot-Manual.pdf).
-
 AI Disclaimer: AI was used to create codebase used in this mod.
 
-## Key features
+## Main features
 
-* **Real radar physics.** Detection follows the radar equation. It accounts for RCS, Earth curvature with 4/3 refraction over real terrain, and ground and sea clutter.
-* **Electronic warfare.** Jamming pods have a real beam, and stand-off jamming follows the one-way radar equation. Burn-through is modelled, and your jam cone is shown on the map.
-* **Tracks and datalink.** Everything you know comes as tracks with a quality Q, shared across the whole faction. The better the track, the more accurate the shot.
-* **Missiles that follow the same rules.** Seekers use the radar model, including bistatic clutter for semi-active homing. Anti-radiation missiles home on scanning radars. Hit accuracy depends on track quality and launch distance.
-* **Chaff, decoys and a real jammer budget.** Set your flares, chaff and active decoys in the loadout menu, release a package with one key, and watch your power supply while you jam.
-* **AI without cheating.** Enemy AI fires by predicted dispersion, not by magic knowledge. Air defense reacts to what it actually perceives, and guided artillery needs a real track.
+### Finding things
 
-## Additional changes
+In the base game, once a target is known, your whole faction sees exactly where it is and missiles fly straight at it. Here a radar has to get enough of an echo back first. That depends on the range, the terrain and horizon in between, and the angle it sees the target from. Hang bombs under your wings or open a bay door, and you show up from further away.
 
-* RWR tiers that depend on the platform. A radar beam too weak to detect you still dips the TacScreen EM scan ring.
-* Visual contacts come from vanilla optics, and aircraft magnification depends on avionics tier.
-* HMD thermal window shows the heat of aircraft engines, flares, ground vehicles and ships. Buildings do not show. A moving vehicle is hotter than a stopped one.
-* HMD thermal window as a passive IRST: keep a hostile engine, ground vehicle or ship in the window, and it gives your faction a bearing without range, like an RWR bearing. Zoom increases the range and the accuracy, and a green bracket marks the source. Fly a turn to get a range fix.
-* HUD: a detection status line (ID NO to OPT) and your own frontal RCS.
-* Config: many parameters can be edited in the config.
+Whatever your faction does find is shared between everyone as **tracks**, and each track has a quality that builds up while sensors watch the target. At first you only know that something is flying there, then its class, then the exact type. When contact is lost, the track stays at the last known position and gets less accurate with time.
+
+Your RWR gives you a direction, and how precise it is depends on your aircraft. **To attack a radar you have to locate it first**: fly across its bearing until you get a fix, let two aircraft cross their bearings, or have an ally spot it. You can do all of that with your own radar off, which is a good idea, because the enemy hears your radar too.
+
+### Shooting
+
+Weapons fly to where the track says the target is, so a bad track usually means a miss, unless the missile's own seeker picks the target up on the way in. The colour of the HUD marker tells you what you have: pale white is a rough position, amber is enough for weapons with their own seeker, red is good for everything.
+
+Active radar missiles stay silent until about 12 km from the target. Semi-active ones need the launching side to keep a radar on the target the whole way.
+
+### Staying alive
+
+Stay low, put a ridge between you and the radar, or notch it: fly at 90 degrees to it with the ground behind you. Helicopters can't notch, so they need the terrain.
+
+Your jammer works well at long range, but up close the radar burns through it, missiles can home on it, and it drains your battery. The EW-25's jamming pod is a real beam that also covers friends flying inside it.
+
+You also get **chaff and active decoys** next to your flares. You split them in the loadout menu and release a mix with one key.
+
+Nobody tells you about a missile for free. You get a warning if your RWR hears it, if it gets close, or if a radar on your side sees it coming.
+
+### The AI
+
+**The AI plays by the same rules.** It needs a good enough track before it fires a guided weapon at you, so hiding works on it too.
+
+Air defense also fights back against anti-radiation missiles. A SAM site tries to shoot the missile down, and if it can't, it turns its radar off and waits. Mobile radars pack up and drive to a new spot.
+
+Each faction's air defense is also placed differently **every time a mission starts**, so you can't learn the SAM sites by heart. Units that belong to a mission objective stay where they were.
+
+### The cockpit
+
+The main cockpit screen now has pages for the tactical map, radar, RWR, target camera and navigation, usually two at a time, up to four on some modded aircraft. If they're hard to read, you can put copies of them on the helmet display.
+
+`B` opens a thermal window on your helmet. Keep an enemy engine, vehicle or ship in it and your faction gets a bearing to it, with no radar involved.
+
+The HUD tells you how well the enemy sees you, shows your own frontal RCS, and warns you when you're in the notch or when your jammer is about to get you killed. How much of this you get depends on the aircraft.
+
+## Good to know
+
+- `F10` switches between CNO-EVIL and vanilla in flight, if you want to compare. In multiplayer only the host can do it.
+- In multiplayer, the host and all players need the same version of the mod.
+- Modded aircraft get the same physics from their own game data, and more than 20 of them have their own screen layouts.
+- There are over 300 settings in the config, and you can turn off most of what's described here.
+
+The [Pilot Manual](Guide/CNO-EVIL-Pilot-Manual.pdf) explains all of it in detail, with a first flight to start from.
+
+## Check out CNO-Extensions by dunlun
+
+[![FS-12 cockpit with CNO-Extensions during a missile warning](https://raw.githubusercontent.com/dunlun/CNO-Extensions/69b68ab5e9fd3ce209d36598289d98b955043805/assets/screenshots/fs-12-missile-warning.jpg)](https://github.com/dunlun/CNO-Extensions)
+
+[dunlun](https://github.com/dunlun) made a really, really cool add-on for CNO-EVIL. **[CNO-Extensions](https://github.com/dunlun/CNO-Extensions)** redraws the cockpit screens of 14 aircraft: a wide tactical map with detailed terrain and runways, a new RWR page, new weapon displays, and speed and altitude next to tracked aircraft. It also cleans up the helmet display.
+
+It's a separate mod that runs on top of CNO-EVIL, and it's still in testing. Get it from [its releases page](https://github.com/dunlun/CNO-Extensions/releases), and report problems with it there.
 
 ## Controls
 
