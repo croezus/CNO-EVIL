@@ -113,3 +113,7 @@ dotnet test Tests\CnoEvil.Tests.csproj
 If you enjoy this modification, you can support my work here: https://www.patreon.com/croezus
 
 All contributions ~~will go to the European Alliance Organization~~ and be reinvested in development tools to help create new modifications.
+
+## Credits
+croezus - Author
+crozeus - Advisor & Designer
